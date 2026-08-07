@@ -11,6 +11,7 @@
 #include "../utils/utils.hpp"
 
 #include "../dependencies/minhook/MinHook.h"
+#include "../dependencies/imgui/imgui.h"
 #include "../sdk/globals.hpp"
 
 static HWND g_hWindow = NULL;
@@ -60,9 +61,9 @@ static LRESULT WINAPI WndProc(const HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
     }
 
     LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    if (Menu::bShowMenu) {
-        ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam);
+    ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam);
 
+    if (Menu::bShowMenu) {
         if (!GLOBAL_SCROLLING && (uMsg == WM_MOUSEWHEEL || uMsg == WM_MOUSEHWHEEL))
             return 0;
 
@@ -76,11 +77,11 @@ static LRESULT WINAPI WndProc(const HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
                 return 0;
             default: ;
         }
-
-        // (Doesn't work for some games like 'Sid Meier's Civilization VI')
-        // Window may not maximize from taskbar because 'H::bShowDemoWindow' is set to true by default. ('hooks.hpp')
-        //
-        // return ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam) == 0;
+    } else {
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.WantCaptureMouse && (uMsg == WM_LBUTTONDOWN || uMsg == WM_LBUTTONUP || uMsg == WM_RBUTTONDOWN || uMsg == WM_RBUTTONUP || uMsg == WM_MOUSEWHEEL || uMsg == WM_MOUSEHWHEEL)) {
+            return 0;
+        }
     }
 
     return CallWindowProc(oWndProc, hWnd, uMsg, wParam, lParam);

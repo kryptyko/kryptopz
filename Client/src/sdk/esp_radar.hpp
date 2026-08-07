@@ -17,6 +17,7 @@ struct TargetEntity {
     bool isItem = false;
     float distance = 0.0f;
     std::string name;
+    std::string category;
 };
 
 struct PlayerPos {
@@ -24,6 +25,15 @@ struct PlayerPos {
     float y = 0.0f;
     float z = 0.0f;
     bool valid = false;
+};
+
+struct ContainerItemData {
+    std::string itemName;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float distance = 0.0f;
+    std::string category;
 };
 
 struct JNIDebugStatus {
@@ -47,6 +57,24 @@ namespace ESPRadar {
     inline bool bEnablePlayerESP = true;
     inline bool bEnableItems = true;
     inline bool bESPShowBoxes = true;
+    
+    // Item Filters
+    inline bool bFilterWeapons = true;
+    inline bool bFilterFood = true;
+    inline bool bFilterMedical = true;
+    inline bool bFilterLiterature = true;
+    inline bool bFilterClothing = true;
+    inline bool bFilterOther = true;
+
+    inline bool IsCategoryEnabled(const std::string& cat) {
+        if (cat == "Weapon") return bFilterWeapons;
+        if (cat == "Food") return bFilterFood;
+        if (cat == "FirstAid") return bFilterMedical;
+        if (cat == "Literature") return bFilterLiterature;
+        if (cat == "Clothing") return bFilterClothing;
+        return bFilterOther;
+    }
+
     inline bool bESPShowHealth = true;
     inline bool bESPShowDistance = true;
     inline float fRadarScale = 3.5f;
@@ -64,6 +92,7 @@ namespace ESPRadar {
     // Entity lists & mutex
     inline PlayerPos g_LocalPlayerPos;
     inline std::vector<TargetEntity> g_Entities;
+    inline std::vector<ContainerItemData> g_ContainerItems;
     inline std::mutex g_DataMutex;
 
     // Functions

@@ -160,6 +160,7 @@ namespace ESPRadar {
         }
 
         std::vector<TargetEntity> newEntities;
+        std::vector<ContainerItemData> newContainerItems;
 
         jclass isoWorldClass = FindClassSafe(env, "zombie/iso/IsoWorld");
         if (!checkException("FindClass IsoWorld") && isoWorldClass != nullptr) {
@@ -499,6 +500,7 @@ namespace ESPRadar {
 
                         // Fetch World Items from Grid Squares (Throttled to 1 per second)
                         static std::vector<TargetEntity> cachedItems;
+                        static std::vector<ContainerItemData> cachedContainerItems;
                         static std::chrono::steady_clock::time_point lastItemScan = std::chrono::steady_clock::now();
 
                         if (bEnableItems) {
@@ -510,10 +512,15 @@ namespace ESPRadar {
                                 jmethodID getGridSquareMethod = env->GetMethodID(isoCellClass, "getGridSquare", "(III)Lzombie/iso/IsoGridSquare;");
                                 jclass gridSquareClass = FindClassSafe(env, "zombie/iso/IsoGridSquare");
                                 jmethodID getWorldObjectsMethod = (gridSquareClass != nullptr) ? env->GetMethodID(gridSquareClass, "getWorldObjects", "()Ljava/util/ArrayList;") : nullptr;
+                                jmethodID getObjectsMethod = (gridSquareClass != nullptr) ? env->GetMethodID(gridSquareClass, "getObjects", "()Lzombie/util/list/PZArrayList;") : nullptr;
 
                                 jclass arrayListClass = FindClassSafe(env, "java/util/ArrayList");
                                 jmethodID sizeMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "size", "()I") : nullptr;
                                 jmethodID getMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "get", "(I)Ljava/lang/Object;") : nullptr;
+
+                                jclass pzArrayListClass = FindClassSafe(env, "zombie/util/list/PZArrayList");
+                                jmethodID pzSizeMethod = (pzArrayListClass != nullptr) ? env->GetMethodID(pzArrayListClass, "size", "()I") : nullptr;
+                                jmethodID pzGetMethod = (pzArrayListClass != nullptr) ? env->GetMethodID(pzArrayListClass, "get", "(I)Ljava/lang/Object;") : nullptr;
 
                                 jclass isoItemClass = FindClassSafe(env, "zombie/iso/objects/IsoWorldInventoryObject");
                                 jmethodID iGetX = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getX", "()F") : nullptr;
@@ -521,8 +528,20 @@ namespace ESPRadar {
                                 jmethodID iGetZ = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getZ", "()F") : nullptr;
                                 jmethodID iGetItem = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getItem", "()Lzombie/inventory/InventoryItem;") : nullptr;
                                 
+                                jclass isoObjectClass = FindClassSafe(env, "zombie/iso/IsoObject");
+                                jmethodID getContainerMethod = (isoObjectClass != nullptr) ? env->GetMethodID(isoObjectClass, "getContainer", "()Lzombie/inventory/ItemContainer;") : nullptr;
+                                jmethodID objGetX = (isoObjectClass != nullptr) ? env->GetMethodID(isoObjectClass, "getX", "()F") : nullptr;
+                                jmethodID objGetY = (isoObjectClass != nullptr) ? env->GetMethodID(isoObjectClass, "getY", "()F") : nullptr;
+                                jmethodID objGetZ = (isoObjectClass != nullptr) ? env->GetMethodID(isoObjectClass, "getZ", "()F") : nullptr;
+
+                                jclass itemContainerClass = FindClassSafe(env, "zombie/inventory/ItemContainer");
+                                jmethodID getItemsMethod = (itemContainerClass != nullptr) ? env->GetMethodID(itemContainerClass, "getItems", "()Ljava/util/ArrayList;") : nullptr;
+
                                 jclass invItemClass = FindClassSafe(env, "zombie/inventory/InventoryItem");
                                 jmethodID invGetName = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getName", "()Ljava/lang/String;") : nullptr;
+                                jmethodID invGetCategory = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getCategory", "()Ljava/lang/String;") : nullptr;
+
+                                cachedContainerItems.clear();
 
                                 int minX = (int)px - 30;
                                 int maxX = (int)px + 30;
@@ -568,16 +587,95 @@ namespace ESPRadar {
                                                                             }
                                                                             env->DeleteLocalRef(nameStr);
                                                                         }
+                                                                        if (invGetCategory != nullptr) {
+                                                                            jstring catStr = (jstring)env->CallObjectMethod(invItemObj, invGetCategory);
+                                                                            if (catStr != nullptr) {
+                                                                                const char* cCat = env->GetStringUTFChars(catStr, nullptr);
+                                                                                if (cCat) {
+                                                                                    ent.category = cCat;
+                                                                                    env->ReleaseStringUTFChars(catStr, cCat);
+                                                                                }
+                                                                                env->DeleteLocalRef(catStr);
+                                                                            }
+                                                                        }
                                                                         env->DeleteLocalRef(invItemObj);
                                                                     }
                                                                 }
-                                                                cachedItems.push_back(ent);
+                                                                
+                                                                if (ent.category.empty() || IsCategoryEnabled(ent.category)) {
+                                                                    cachedItems.push_back(ent);
+                                                                }
                                                             }
                                                             env->DeleteLocalRef(itemObj);
                                                         }
                                                     }
                                                     env->DeleteLocalRef(worldObjectsListObj);
                                                 }
+
+                                                // Container Items scanning
+                                                if (getObjectsMethod && pzSizeMethod && pzGetMethod && getContainerMethod && getItemsMethod && objGetX) {
+                                                    jobject objectsListObj = env->CallObjectMethod(squareObj, getObjectsMethod);
+                                                    if (objectsListObj != nullptr) {
+                                                        jint objCount = env->CallIntMethod(objectsListObj, pzSizeMethod);
+                                                        for (jint j = 0; j < objCount; j++) {
+                                                            jobject obj = env->CallObjectMethod(objectsListObj, pzGetMethod, j);
+                                                            if (obj != nullptr) {
+                                                                jobject containerObj = env->CallObjectMethod(obj, getContainerMethod);
+                                                                if (containerObj != nullptr) {
+                                                                    jobject itemsListObj = env->CallObjectMethod(containerObj, getItemsMethod);
+                                                                    if (itemsListObj != nullptr) {
+                                                                        jint cItemCount = env->CallIntMethod(itemsListObj, sizeMethod);
+                                                                        if (cItemCount > 0) {
+                                                                            float ix = env->CallFloatMethod(obj, objGetX);
+                                                                            float iy = env->CallFloatMethod(obj, objGetY);
+                                                                            float iz = env->CallFloatMethod(obj, objGetZ);
+
+                                                                            for (jint k = 0; k < cItemCount; k++) {
+                                                                                jobject invItemObj = env->CallObjectMethod(itemsListObj, getMethod, k);
+                                                                                if (invItemObj != nullptr) {
+                                                                                    ContainerItemData cData;
+                                                                                    cData.x = ix; cData.y = iy; cData.z = iz;
+                                                                                    cData.itemName = "Unknown";
+                                                                                    if (invGetName != nullptr) {
+                                                                                        jstring nameStr = (jstring)env->CallObjectMethod(invItemObj, invGetName);
+                                                                                        if (nameStr != nullptr) {
+                                                                                            const char* cName = env->GetStringUTFChars(nameStr, nullptr);
+                                                                                            if (cName) {
+                                                                                                cData.itemName = cName;
+                                                                                                env->ReleaseStringUTFChars(nameStr, cName);
+                                                                                            }
+                                                                                            env->DeleteLocalRef(nameStr);
+                                                                                        }
+                                                                                        if (invGetCategory != nullptr) {
+                                                                                            jstring catStr = (jstring)env->CallObjectMethod(invItemObj, invGetCategory);
+                                                                                            if (catStr != nullptr) {
+                                                                                                const char* cCat = env->GetStringUTFChars(catStr, nullptr);
+                                                                                                if (cCat) {
+                                                                                                    cData.category = cCat;
+                                                                                                    env->ReleaseStringUTFChars(catStr, cCat);
+                                                                                                }
+                                                                                                env->DeleteLocalRef(catStr);
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                    if (cData.category.empty() || IsCategoryEnabled(cData.category)) {
+                                                                                        cachedContainerItems.push_back(cData);
+                                                                                    }
+                                                                                    env->DeleteLocalRef(invItemObj);
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        env->DeleteLocalRef(itemsListObj);
+                                                                    }
+                                                                    env->DeleteLocalRef(containerObj);
+                                                                }
+                                                                env->DeleteLocalRef(obj);
+                                                            }
+                                                        }
+                                                        env->DeleteLocalRef(objectsListObj);
+                                                    }
+                                                }
+
                                                 env->DeleteLocalRef(squareObj);
                                             }
                                         }
@@ -596,6 +694,15 @@ namespace ESPRadar {
                                 item.distance = std::sqrt(dx * dx + dy * dy);
                                 if (item.distance <= fESPMaxDistance) {
                                     newEntities.push_back(item);
+                                }
+                            }
+
+                            for (auto& citem : cachedContainerItems) {
+                                float dx = citem.x - px;
+                                float dy = citem.y - py;
+                                citem.distance = std::sqrt(dx * dx + dy * dy);
+                                if (citem.distance <= fESPMaxDistance) {
+                                    newContainerItems.push_back(citem);
                                 }
                             }
                         }
@@ -624,6 +731,7 @@ namespace ESPRadar {
         {
             std::lock_guard<std::mutex> lock(g_DataMutex);
             g_Entities = std::move(newEntities);
+            g_ContainerItems = std::move(newContainerItems);
         }
     }
 
@@ -771,10 +879,12 @@ namespace ESPRadar {
 
         PlayerPos localPosCopy;
         std::vector<TargetEntity> entitiesCopy;
+        std::vector<ContainerItemData> containerItemsCopy;
         {
             std::lock_guard<std::mutex> lock(g_DataMutex);
             localPosCopy = g_LocalPlayerPos;
             entitiesCopy = g_Entities;
+            containerItemsCopy = g_ContainerItems;
         }
 
         ImGui::SetNextWindowPos(ImVec2(15.0f, 15.0f), ImGuiCond_FirstUseEver);
@@ -860,6 +970,15 @@ namespace ESPRadar {
                     ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Last Ex: %s", g_JNIDebug.lastException.c_str());
                 }
                 ImGui::Text("  FPS: %.1f", ImGui::GetIO().Framerate);
+                
+                ImGui::Spacing();
+                ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "[Container Items (%d)]", (int)containerItemsCopy.size());
+                if (ImGui::TreeNode("View Items...")) {
+                    for (const auto& citem : containerItemsCopy) {
+                        ImGui::Text("  - %s (%.1fm)", citem.itemName.c_str(), citem.distance);
+                    }
+                    ImGui::TreePop();
+                }
             }
         }
         ImGui::End();

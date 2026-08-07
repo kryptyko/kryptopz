@@ -76,6 +76,17 @@ inline void RenderPlayer() {
             ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
             ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
             ImGui::Checkbox("Item ESP", &ESPRadar::bEnableItems);
+            if (ESPRadar::bEnableItems) {
+                ImGui::Indent();
+                ImGui::Checkbox("Weapons", &ESPRadar::bFilterWeapons);
+                ImGui::SameLine(); ImGui::Checkbox("Food", &ESPRadar::bFilterFood);
+                ImGui::SameLine(); ImGui::Checkbox("Medical", &ESPRadar::bFilterMedical);
+                
+                ImGui::Checkbox("Literature", &ESPRadar::bFilterLiterature);
+                ImGui::SameLine(); ImGui::Checkbox("Clothing", &ESPRadar::bFilterClothing);
+                ImGui::SameLine(); ImGui::Checkbox("Other", &ESPRadar::bFilterOther);
+                ImGui::Unindent();
+            }
             ImGui::Checkbox("Zombie ESP", &ESPRadar::bEnableZombieESP);
             ImGui::Checkbox("Player ESP", &ESPRadar::bEnablePlayerESP);
             ImGui::Checkbox("ESP Boxes", &ESPRadar::bESPShowBoxes);
