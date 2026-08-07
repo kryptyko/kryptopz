@@ -1,0 +1,757 @@
+#include "esp_radar.hpp"
+#include "valkur_java.hpp"
+#include "globals.hpp"
+#include "../dependencies/imgui/imgui.h"
+
+#include <cmath>
+#include <iostream>
+#include <algorithm>
+#include <chrono>
+
+namespace ESPRadar {
+
+    static std::chrono::steady_clock::time_point g_LastUpdate = std::chrono::steady_clock::now();
+
+    jclass FindClassSafe(JNIEnv* env, const char* name) {
+        jclass found = env->FindClass(name);
+        if (found != nullptr) return found;
+        env->ExceptionClear();
+
+        jclass threadClass = env->FindClass("java/lang/Thread");
+        if (!threadClass) { env->ExceptionClear(); return nullptr; }
+        
+        jmethodID currentThreadMethod = env->GetStaticMethodID(threadClass, "currentThread", "()Ljava/lang/Thread;");
+        if (!currentThreadMethod) { env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+        
+        jobject currentThread = env->CallStaticObjectMethod(threadClass, currentThreadMethod);
+        if (!currentThread) { env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+        
+        jmethodID getContextClassLoaderMethod = env->GetMethodID(threadClass, "getContextClassLoader", "()Ljava/lang/ClassLoader;");
+        if (!getContextClassLoaderMethod) { env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+        
+        jobject classLoader = env->CallObjectMethod(currentThread, getContextClassLoaderMethod);
+        if (!classLoader) { env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+        
+        jclass classLoaderClass = env->FindClass("java/lang/ClassLoader");
+        if (!classLoaderClass) { env->DeleteLocalRef(classLoader); env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+        
+        jmethodID loadClassMethod = env->GetMethodID(classLoaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+        if (!loadClassMethod) { env->DeleteLocalRef(classLoaderClass); env->DeleteLocalRef(classLoader); env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+
+        std::string dotName = name;
+        std::replace(dotName.begin(), dotName.end(), '/', '.');
+        
+        jstring classNameStr = env->NewStringUTF(dotName.c_str());
+        if (!classNameStr) { env->DeleteLocalRef(classLoaderClass); env->DeleteLocalRef(classLoader); env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+        
+        jclass result = (jclass)env->CallObjectMethod(classLoader, loadClassMethod, classNameStr);
+        env->ExceptionClear(); 
+        
+        env->DeleteLocalRef(classNameStr);
+        env->DeleteLocalRef(classLoaderClass);
+        env->DeleteLocalRef(classLoader);
+        env->DeleteLocalRef(currentThread);
+        env->DeleteLocalRef(threadClass);
+        
+        return result;
+    }
+
+    void Update() {
+        g_JNIDebug.jvmHooked = (pJVM != nullptr);
+        g_JNIDebug.jvmAddr = reinterpret_cast<uintptr_t>(pJVM);
+
+        if (pJVM == nullptr)
+            return;
+
+        auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - g_LastUpdate).count() < 50)
+            return;
+        g_LastUpdate = now;
+
+        JNIEnv* env = nullptr;
+        bool attached = false;
+        
+        if (pJVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
+            attached = true;
+        } else if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
+            attached = true;
+        }
+
+        g_JNIDebug.jniAttached = attached;
+        g_JNIDebug.jniAddr = reinterpret_cast<uintptr_t>(env);
+
+        if (!attached)
+            return;
+
+        auto checkException = [env](const char* context = "") {
+            if (env->ExceptionCheck()) {
+                jthrowable ex = env->ExceptionOccurred();
+                env->ExceptionClear();
+                if (ex != nullptr) {
+                    jclass exClass = env->GetObjectClass(ex);
+                    jmethodID toString = env->GetMethodID(exClass, "toString", "()Ljava/lang/String;");
+                    if (toString != nullptr) {
+                        jstring errMsg = (jstring)env->CallObjectMethod(ex, toString);
+                        if (errMsg != nullptr) {
+                            const char* msgStr = env->GetStringUTFChars(errMsg, nullptr);
+                            if (msgStr != nullptr) {
+                                std::string errFull = std::string(context) + ": " + msgStr;
+                                g_JNIDebug.lastException = errFull.substr(0, 100);
+                                env->ReleaseStringUTFChars(errMsg, msgStr);
+                            }
+                            env->DeleteLocalRef(errMsg);
+                        }
+                    }
+                    env->DeleteLocalRef(exClass);
+                    env->DeleteLocalRef(ex);
+                } else {
+                    g_JNIDebug.lastException = std::string(context) + ": Unknown Exception";
+                }
+                return true;
+            }
+            return false;
+        };
+
+        jclass isoPlayerClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+        if (checkException() || isoPlayerClass == nullptr) {
+            g_JNIDebug.playerInstanceValid = false;
+            return;
+        }
+
+        jmethodID getInstanceMethod = env->GetStaticMethodID(isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+        if (checkException() || getInstanceMethod == nullptr) {
+            env->DeleteLocalRef(isoPlayerClass);
+            g_JNIDebug.playerInstanceValid = false;
+            return;
+        }
+
+        jobject localPlayerObj = env->CallStaticObjectMethod(isoPlayerClass, getInstanceMethod);
+        if (checkException() || localPlayerObj == nullptr) {
+            env->DeleteLocalRef(isoPlayerClass);
+            g_JNIDebug.playerInstanceValid = false;
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            g_LocalPlayerPos.valid = false;
+            return;
+        }
+
+        g_JNIDebug.playerInstanceValid = true;
+
+        jmethodID getXMethod = env->GetMethodID(isoPlayerClass, "getX", "()F");
+        jmethodID getYMethod = env->GetMethodID(isoPlayerClass, "getY", "()F");
+        jmethodID getZMethod = env->GetMethodID(isoPlayerClass, "getZ", "()F");
+
+        if (checkException() || getXMethod == nullptr || getYMethod == nullptr || getZMethod == nullptr) {
+            env->DeleteLocalRef(localPlayerObj);
+            env->DeleteLocalRef(isoPlayerClass);
+            return;
+        }
+
+        float px = env->CallFloatMethod(localPlayerObj, getXMethod);
+        float py = env->CallFloatMethod(localPlayerObj, getYMethod);
+        float pz = env->CallFloatMethod(localPlayerObj, getZMethod);
+        checkException();
+
+        {
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            g_LocalPlayerPos.x = px;
+            g_LocalPlayerPos.y = py;
+            g_LocalPlayerPos.z = pz;
+            g_LocalPlayerPos.valid = true;
+        }
+
+        std::vector<TargetEntity> newEntities;
+
+        jclass isoWorldClass = FindClassSafe(env, "zombie/iso/IsoWorld");
+        if (!checkException("FindClass IsoWorld") && isoWorldClass != nullptr) {
+            jfieldID instanceField = env->GetStaticFieldID(isoWorldClass, "instance", "Lzombie/iso/IsoWorld;");
+            if (!checkException("GetStaticFieldID instance") && instanceField != nullptr) {
+                jobject isoWorldObj = env->GetStaticObjectField(isoWorldClass, instanceField);
+                if (!checkException("GetStaticObjectField instance") && isoWorldObj != nullptr) {
+                    jclass isoCellClass = FindClassSafe(env, "zombie/iso/IsoCell");
+                    jobject currentCellObj = nullptr;
+
+                    jfieldID currentCellField = env->GetFieldID(isoWorldClass, "currentCell", "Lzombie/iso/IsoCell;");
+                    if (!checkException("GetFieldID currentCell") && currentCellField != nullptr) {
+                        currentCellObj = env->GetObjectField(isoWorldObj, currentCellField);
+                        checkException("GetObjectField currentCell");
+                    }
+
+                    if (currentCellObj == nullptr) {
+                        jmethodID getCellMethod = env->GetMethodID(isoWorldClass, "getCell", "()Lzombie/iso/IsoCell;");
+                        if (!checkException("GetMethodID getCell") && getCellMethod != nullptr) {
+                            currentCellObj = env->CallObjectMethod(isoWorldObj, getCellMethod);
+                            checkException("CallObjectMethod getCell");
+                        }
+                    }
+
+                    if (currentCellObj != nullptr && isoCellClass != nullptr) {
+                        g_JNIDebug.currentCellValid = true;
+
+                        // 1. Scan IsoCell.getZombieList()
+                        jmethodID getZombieListMethod = env->GetMethodID(isoCellClass, "getZombieList", "()Ljava/util/ArrayList;");
+                        if (!checkException("GetMethodID getZombieList") && getZombieListMethod != nullptr) {
+                            jobject zombieListObj = env->CallObjectMethod(currentCellObj, getZombieListMethod);
+                            if (!checkException("CallObjectMethod getZombieList") && zombieListObj != nullptr) {
+                                jclass arrayListClass = FindClassSafe(env, "java/util/ArrayList");
+                                jmethodID sizeMethod = env->GetMethodID(arrayListClass, "size", "()I");
+                                jmethodID getMethod = env->GetMethodID(arrayListClass, "get", "(I)Ljava/lang/Object;");
+
+                                if (!checkException("GetMethodID ArrayList.size/get") && sizeMethod != nullptr && getMethod != nullptr) {
+                                    int count = env->CallIntMethod(zombieListObj, sizeMethod);
+                                    checkException("CallIntMethod size");
+                                    g_JNIDebug.zombieListSize = count;
+                                    count = (std::min)(count, 150);
+
+                                    jclass isoZombieClass = FindClassSafe(env, "zombie/characters/IsoZombie");
+                                    if (!checkException("FindClass IsoZombie") && isoZombieClass != nullptr) {
+                                        jmethodID zGetX = env->GetMethodID(isoZombieClass, "getX", "()F");
+                                        jmethodID zGetY = env->GetMethodID(isoZombieClass, "getY", "()F");
+                                        jmethodID zGetZ = env->GetMethodID(isoZombieClass, "getZ", "()F");
+                                        jmethodID zIsDead = env->GetMethodID(isoZombieClass, "isDead", "()Z");
+                                        checkException("GetMethodID IsoZombie getters");
+
+                                        for (int i = 0; i < count; ++i) {
+                                            jobject zombieObj = env->CallObjectMethod(zombieListObj, getMethod, i);
+                                            if (checkException("CallObjectMethod ArrayList.get (Zombie)") || zombieObj == nullptr) continue;
+
+                                            bool dead = false;
+                                            if (zIsDead != nullptr) {
+                                                dead = env->CallBooleanMethod(zombieObj, zIsDead);
+                                                checkException("CallBooleanMethod isDead (Zombie)");
+                                            }
+
+                                            if (!dead) {
+                                                float zx = (zGetX != nullptr) ? env->CallFloatMethod(zombieObj, zGetX) : 0.0f;
+                                                float zy = (zGetY != nullptr) ? env->CallFloatMethod(zombieObj, zGetY) : 0.0f;
+                                                float zz = (zGetZ != nullptr) ? env->CallFloatMethod(zombieObj, zGetZ) : 0.0f;
+                                                checkException("CallFloatMethod getX/Y/Z (Zombie)");
+
+                                                float dx = zx - px;
+                                                float dy = zy - py;
+                                                float dist = std::sqrt(dx * dx + dy * dy);
+
+                                                if (dist <= fESPMaxDistance) {
+                                                    TargetEntity ent;
+                                                    ent.x = zx;
+                                                    ent.y = zy;
+                                                    ent.z = zz;
+                                                    ent.isZombie = true;
+                                                    ent.isPlayer = false;
+                                                    ent.isDead = false;
+                                                    ent.distance = dist;
+                                                    ent.name = "Zombie";
+                                                    newEntities.push_back(ent);
+                                                }
+                                            }
+                                            env->DeleteLocalRef(zombieObj);
+                                        }
+                                        env->DeleteLocalRef(isoZombieClass);
+                                    }
+                                }
+                                if (arrayListClass != nullptr) env->DeleteLocalRef(arrayListClass);
+                                env->DeleteLocalRef(zombieListObj);
+                            }
+                        }
+
+                        // 2. Scan IsoCell.getObjectList() (Set<IsoMovingObject>) for any additional zombies
+                        jmethodID getObjectListMethod = env->GetMethodID(isoCellClass, "getObjectList", "()Ljava/util/Set;");
+                        if (!checkException("GetMethodID getObjectList") && getObjectListMethod != nullptr) {
+                            jobject objectSetObj = env->CallObjectMethod(currentCellObj, getObjectListMethod);
+                            if (!checkException("CallObjectMethod getObjectList") && objectSetObj != nullptr) {
+                                jclass setClass = FindClassSafe(env, "java/util/Set");
+                                jmethodID toArrayMethod = (setClass != nullptr) ? env->GetMethodID(setClass, "toArray", "()[Ljava/lang/Object;") : nullptr;
+                                if (!checkException("GetMethodID Set.toArray") && toArrayMethod != nullptr) {
+                                    jobjectArray objArray = (jobjectArray)env->CallObjectMethod(objectSetObj, toArrayMethod);
+                                    if (!checkException("CallObjectMethod toArray") && objArray != nullptr) {
+                                        jsize objCount = env->GetArrayLength(objArray);
+                                        g_JNIDebug.objectListSize = (int)objCount;
+
+                                        jclass isoZombieClass = FindClassSafe(env, "zombie/characters/IsoZombie");
+                                        jmethodID zGetX = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getX", "()F") : nullptr;
+                                        jmethodID zGetY = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getY", "()F") : nullptr;
+                                        jmethodID zGetZ = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getZ", "()F") : nullptr;
+                                        jmethodID zIsDead = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "isDead", "()Z") : nullptr;
+                                        checkException("GetMethodID IsoZombie getters (Set)");
+
+                                        for (jsize i = 0; i < objCount; i++) {
+                                            jobject obj = env->GetObjectArrayElement(objArray, i);
+                                            if (checkException("GetObjectArrayElement (Set)") || obj == nullptr) continue;
+
+                                            if (isoZombieClass != nullptr && env->IsInstanceOf(obj, isoZombieClass)) {
+                                                bool dead = false;
+                                                if (zIsDead != nullptr) {
+                                                    dead = env->CallBooleanMethod(obj, zIsDead);
+                                                    checkException("CallBooleanMethod isDead (Set)");
+                                                }
+
+                                                if (!dead) {
+                                                    float zx = (zGetX != nullptr) ? env->CallFloatMethod(obj, zGetX) : 0.0f;
+                                                    float zy = (zGetY != nullptr) ? env->CallFloatMethod(obj, zGetY) : 0.0f;
+                                                    float zz = (zGetZ != nullptr) ? env->CallFloatMethod(obj, zGetZ) : 0.0f;
+                                                    checkException("CallFloatMethod getX/Y/Z (Set)");
+
+                                                    // Avoid duplicates if already added from zombieList
+                                                    bool exists = false;
+                                                    for (const auto& existing : newEntities) {
+                                                        if (existing.isZombie && std::abs(existing.x - zx) < 0.1f && std::abs(existing.y - zy) < 0.1f) {
+                                                            exists = true;
+                                                            break;
+                                                        }
+                                                    }
+
+                                                    if (!exists) {
+                                                        float dx = zx - px;
+                                                        float dy = zy - py;
+                                                        float dist = std::sqrt(dx * dx + dy * dy);
+
+                                                        if (dist <= fESPMaxDistance) {
+                                                            TargetEntity ent;
+                                                            ent.x = zx;
+                                                            ent.y = zy;
+                                                            ent.z = zz;
+                                                            ent.isZombie = true;
+                                                            ent.isPlayer = false;
+                                                            ent.isDead = false;
+                                                            ent.distance = dist;
+                                                            ent.name = "Zombie";
+                                                            newEntities.push_back(ent);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            env->DeleteLocalRef(obj);
+                                        }
+                                        if (isoZombieClass != nullptr) env->DeleteLocalRef(isoZombieClass);
+                                        env->DeleteLocalRef(objArray);
+                                    }
+                                }
+                                if (setClass != nullptr) env->DeleteLocalRef(setClass);
+                                env->DeleteLocalRef(objectSetObj);
+                            }
+                        }
+
+                        // 3. Scan GameClient.IDToZombieMap for remote/network zombies
+                        jclass gameClientClass = FindClassSafe(env, "zombie/network/GameClient");
+                        if (!checkException("FindClass GameClient") && gameClientClass != nullptr) {
+                            jfieldID mapField = env->GetStaticFieldID(gameClientClass, "IDToZombieMap", "Lgnu/trove/map/hash/TShortObjectHashMap;");
+                            if (!checkException("GetStaticFieldID IDToZombieMap") && mapField != nullptr) {
+                                jobject mapObj = env->GetStaticObjectField(gameClientClass, mapField);
+                                if (!checkException("GetStaticObjectField IDToZombieMap") && mapObj != nullptr) {
+                                    jclass mapClass = env->GetObjectClass(mapObj);
+                                    jmethodID valuesMethod = env->GetMethodID(mapClass, "values", "()[Ljava/lang/Object;");
+                                    if (!checkException("GetMethodID TShortObjectHashMap.values") && valuesMethod != nullptr) {
+                                        jobjectArray objArray = (jobjectArray)env->CallObjectMethod(mapObj, valuesMethod);
+                                        if (!checkException("CallObjectMethod values") && objArray != nullptr) {
+                                            jsize objCount = env->GetArrayLength(objArray);
+                                            g_JNIDebug.zombieListSize += objCount; // Optionally update debug
+
+                                            jclass isoZombieClass = FindClassSafe(env, "zombie/characters/IsoZombie");
+                                            jmethodID zGetX = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getX", "()F") : nullptr;
+                                            jmethodID zGetY = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getY", "()F") : nullptr;
+                                            jmethodID zGetZ = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getZ", "()F") : nullptr;
+                                            jmethodID zIsDead = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "isDead", "()Z") : nullptr;
+                                            checkException("GetMethodID IsoZombie getters (IDToZombieMap)");
+
+                                            for (jsize i = 0; i < objCount; i++) {
+                                                jobject obj = env->GetObjectArrayElement(objArray, i);
+                                                if (checkException("GetObjectArrayElement (IDToZombieMap)") || obj == nullptr) continue;
+
+                                                if (isoZombieClass != nullptr && env->IsInstanceOf(obj, isoZombieClass)) {
+                                                    bool dead = false;
+                                                    if (zIsDead != nullptr) {
+                                                        dead = env->CallBooleanMethod(obj, zIsDead);
+                                                        checkException("CallBooleanMethod isDead (IDToZombieMap)");
+                                                    }
+
+                                                    if (!dead) {
+                                                        float zx = (zGetX != nullptr) ? env->CallFloatMethod(obj, zGetX) : 0.0f;
+                                                        float zy = (zGetY != nullptr) ? env->CallFloatMethod(obj, zGetY) : 0.0f;
+                                                        float zz = (zGetZ != nullptr) ? env->CallFloatMethod(obj, zGetZ) : 0.0f;
+                                                        checkException("CallFloatMethod getX/Y/Z (IDToZombieMap)");
+
+                                                        // Avoid duplicates
+                                                        bool exists = false;
+                                                        for (const auto& existing : newEntities) {
+                                                            if (existing.isZombie && std::abs(existing.x - zx) < 0.1f && std::abs(existing.y - zy) < 0.1f) {
+                                                                exists = true;
+                                                                break;
+                                                            }
+                                                        }
+
+                                                        if (!exists) {
+                                                            float dx = zx - px;
+                                                            float dy = zy - py;
+                                                            float dist = std::sqrt(dx * dx + dy * dy);
+
+                                                            if (dist <= fESPMaxDistance) {
+                                                                TargetEntity ent;
+                                                                ent.x = zx;
+                                                                ent.y = zy;
+                                                                ent.z = zz;
+                                                                ent.isZombie = true;
+                                                                ent.isPlayer = false;
+                                                                ent.isDead = false;
+                                                                ent.distance = dist;
+                                                                ent.name = "Zombie";
+                                                                newEntities.push_back(ent);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                env->DeleteLocalRef(obj);
+                                            }
+                                            if (isoZombieClass != nullptr) env->DeleteLocalRef(isoZombieClass);
+                                            env->DeleteLocalRef(objArray);
+                                        }
+                                    }
+                                    env->DeleteLocalRef(mapClass);
+                                    env->DeleteLocalRef(mapObj);
+                                }
+                            }
+                            env->DeleteLocalRef(gameClientClass);
+                        }
+
+                        // Fetch Nearby Players from GameClient.IDToPlayerMap
+                        jclass gameClientClass2 = FindClassSafe(env, "zombie/network/GameClient");
+                        if (!checkException("FindClass GameClient (Players)") && gameClientClass2 != nullptr) {
+                            jfieldID playerMapField = env->GetStaticFieldID(gameClientClass2, "IDToPlayerMap", "Ljava/util/HashMap;");
+                            if (!checkException("GetStaticFieldID IDToPlayerMap") && playerMapField != nullptr) {
+                                jobject playerMapObj = env->GetStaticObjectField(gameClientClass2, playerMapField);
+                                if (!checkException("GetStaticObjectField IDToPlayerMap") && playerMapObj != nullptr) {
+                                    jclass hashMapClass = FindClassSafe(env, "java/util/HashMap");
+                                    jmethodID valuesMethod = env->GetMethodID(hashMapClass, "values", "()Ljava/util/Collection;");
+                                    if (!checkException("GetMethodID HashMap.values") && valuesMethod != nullptr) {
+                                        jobject collectionObj = env->CallObjectMethod(playerMapObj, valuesMethod);
+                                        if (!checkException("CallObjectMethod values (Players)") && collectionObj != nullptr) {
+                                            jclass collectionClass = FindClassSafe(env, "java/util/Collection");
+                                            jmethodID toArrayMethod = env->GetMethodID(collectionClass, "toArray", "()[Ljava/lang/Object;");
+                                            if (!checkException("GetMethodID Collection.toArray") && toArrayMethod != nullptr) {
+                                                jobjectArray objArray = (jobjectArray)env->CallObjectMethod(collectionObj, toArrayMethod);
+                                                if (!checkException("CallObjectMethod toArray (Players)") && objArray != nullptr) {
+                                                    jsize pCount = env->GetArrayLength(objArray);
+                                                    g_JNIDebug.playerCount = pCount;
+                                                    
+                                                    jmethodID pGetX = env->GetMethodID(isoPlayerClass, "getX", "()F");
+                                                    jmethodID pGetY = env->GetMethodID(isoPlayerClass, "getY", "()F");
+                                                    jmethodID pGetZ = env->GetMethodID(isoPlayerClass, "getZ", "()F");
+                                                    jmethodID getUsernameMethod = env->GetMethodID(isoPlayerClass, "getUsername", "()Ljava/lang/String;");
+                                                    checkException("GetMethodID IsoPlayer getters");
+
+                                                    for (jsize i = 0; i < pCount; ++i) {
+                                                        jobject pObj = env->GetObjectArrayElement(objArray, i);
+                                                        if (checkException("GetObjectArrayElement (Player)") || pObj == nullptr) continue;
+
+                                                        if (env->IsSameObject(pObj, localPlayerObj)) {
+                                                            env->DeleteLocalRef(pObj);
+                                                            continue;
+                                                        }
+
+                                                        float plx = (pGetX != nullptr) ? env->CallFloatMethod(pObj, pGetX) : 0.0f;
+                                                        float ply = (pGetY != nullptr) ? env->CallFloatMethod(pObj, pGetY) : 0.0f;
+                                                        float plz = (pGetZ != nullptr) ? env->CallFloatMethod(pObj, pGetZ) : 0.0f;
+                                                        checkException("CallFloatMethod getX/Y/Z (Player)");
+
+                                                        std::string playerName = "Player";
+                                                        if (getUsernameMethod != nullptr) {
+                                                            jstring nameJStr = (jstring)env->CallObjectMethod(pObj, getUsernameMethod);
+                                                            checkException("CallObjectMethod getUsername");
+                                                            if (nameJStr != nullptr) {
+                                                                const char* nameCStr = env->GetStringUTFChars(nameJStr, nullptr);
+                                                                if (nameCStr != nullptr) {
+                                                                    playerName = nameCStr;
+                                                                    env->ReleaseStringUTFChars(nameJStr, nameCStr);
+                                                                }
+                                                                env->DeleteLocalRef(nameJStr);
+                                                            }
+                                                        }
+
+                                                        float dx = plx - px;
+                                                        float dy = ply - py;
+                                                        float dist = std::sqrt(dx * dx + dy * dy);
+
+                                                        if (dist <= fESPMaxDistance) {
+                                                            TargetEntity ent;
+                                                            ent.x = plx;
+                                                            ent.y = ply;
+                                                            ent.z = plz;
+                                                            ent.isZombie = false;
+                                                            ent.isPlayer = true;
+                                                            ent.isDead = false;
+                                                            ent.distance = dist;
+                                                            ent.name = playerName;
+                                                            newEntities.push_back(ent);
+                                                        }
+                                                        env->DeleteLocalRef(pObj);
+                                                    }
+                                                    env->DeleteLocalRef(objArray);
+                                                }
+                                            }
+                                            if (collectionClass != nullptr) env->DeleteLocalRef(collectionClass);
+                                            env->DeleteLocalRef(collectionObj);
+                                        }
+                                    }
+                                    if (hashMapClass != nullptr) env->DeleteLocalRef(hashMapClass);
+                                    env->DeleteLocalRef(playerMapObj);
+                                }
+                            }
+                            env->DeleteLocalRef(gameClientClass2);
+                        }
+
+                        env->DeleteLocalRef(currentCellObj);
+                    }
+                    if (isoCellClass != nullptr) env->DeleteLocalRef(isoCellClass);
+                    env->DeleteLocalRef(isoWorldObj);
+                }
+            }
+            env->DeleteLocalRef(isoWorldClass);
+        }
+
+        env->DeleteLocalRef(localPlayerObj);
+        env->DeleteLocalRef(isoPlayerClass);
+
+        int zCount = 0;
+        int pCount = 0;
+        for (const auto& e : newEntities) {
+            if (e.isZombie) zCount++;
+            if (e.isPlayer) pCount++;
+        }
+        g_JNIDebug.zombieCount = zCount;
+        g_JNIDebug.playerCount = pCount;
+
+        {
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            g_Entities = std::move(newEntities);
+        }
+    }
+
+    void RenderRadar() {
+        if (!bEnableRadar)
+            return;
+
+        ImGui::SetNextWindowSize(ImVec2(220, 240), ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin("2D Radar", &bEnableRadar, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            ImGui::End();
+            return;
+        }
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        ImVec2 winPos = ImGui::GetWindowPos();
+        ImVec2 winSize = ImGui::GetWindowSize();
+
+        float contentTop = winPos.y + ImGui::GetFrameHeight();
+        float contentHeight = winSize.y - ImGui::GetFrameHeight();
+        ImVec2 center = ImVec2(winPos.x + winSize.x * 0.5f, contentTop + contentHeight * 0.5f);
+        float radius = (std::min)(winSize.x * 0.45f, contentHeight * 0.45f);
+
+        // Draw radar background circle & grid lines
+        draw->AddCircleFilled(center, radius, ImColor(20, 20, 20, 220));
+        draw->AddCircle(center, radius, ImColor(200, 40, 40, 255), 32, 2.0f);
+        draw->AddCircle(center, radius * 0.66f, ImColor(80, 80, 80, 150), 32, 1.0f);
+        draw->AddCircle(center, radius * 0.33f, ImColor(80, 80, 80, 150), 32, 1.0f);
+
+        // Crosshair lines
+        draw->AddLine(ImVec2(center.x - radius, center.y), ImVec2(center.x + radius, center.y), ImColor(80, 80, 80, 180));
+        draw->AddLine(ImVec2(center.x, center.y - radius), ImVec2(center.x, center.y + radius), ImColor(80, 80, 80, 180));
+
+        // Draw Local Player dot (Center)
+        draw->AddCircleFilled(center, 4.0f, ImColor(255, 255, 255, 255));
+        draw->AddCircle(center, 6.0f, ImColor(0, 255, 100, 255), 12, 1.5f);
+
+        // Copy entities safely
+        std::vector<TargetEntity> entitiesCopy;
+        PlayerPos localPosCopy;
+        {
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            entitiesCopy = g_Entities;
+            localPosCopy = g_LocalPlayerPos;
+        }
+
+        if (localPosCopy.valid) {
+            for (const auto& ent : entitiesCopy) {
+                float dx = ent.x - localPosCopy.x;
+                float dy = ent.y - localPosCopy.y;
+
+                // Map to radar screen coords
+                float rx = dx * fRadarScale;
+                float ry = dy * fRadarScale;
+
+                float distFromCenter = std::sqrt(rx * rx + ry * ry);
+                if (distFromCenter > radius - 5.0f) {
+                    // Clamp to radar perimeter
+                    rx = (rx / distFromCenter) * (radius - 5.0f);
+                    ry = (ry / distFromCenter) * (radius - 5.0f);
+                }
+
+                ImVec2 dotPos = ImVec2(center.x + rx, center.y + ry);
+                ImU32 dotColor = ent.isPlayer ? ImColor(50, 150, 255, 255) : ImColor(240, 50, 50, 240);
+
+                draw->AddCircleFilled(dotPos, 3.5f, dotColor);
+            }
+        }
+
+        // Radar Controls
+        ImGui::SetCursorPos(ImVec2(10, winSize.y - 25));
+        ImGui::SetNextItemWidth(winSize.x - 20);
+        ImGui::SliderFloat("##Zoom", &fRadarScale, 1.0f, 8.0f, "Zoom: %.1fx");
+
+        ImGui::End();
+    }
+
+    void RenderESP() {
+        if (!bEnableZombieESP && !bEnablePlayerESP)
+            return;
+
+        ImDrawList* draw = ImGui::GetBackgroundDrawList();
+        ImVec2 screenSize = ImGui::GetIO().DisplaySize;
+        ImVec2 screenCenter = ImVec2(screenSize.x * 0.5f, screenSize.y * 0.5f);
+
+        std::vector<TargetEntity> entitiesCopy;
+        PlayerPos localPosCopy;
+        {
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            entitiesCopy = g_Entities;
+            localPosCopy = g_LocalPlayerPos;
+        }
+
+        if (!localPosCopy.valid)
+            return;
+
+        for (const auto& ent : entitiesCopy) {
+            if (ent.isZombie && !bEnableZombieESP) continue;
+            if (ent.isPlayer && !bEnablePlayerESP) continue;
+
+            float dx = ent.x - localPosCopy.x;
+            float dy = ent.y - localPosCopy.y;
+            float dz = ent.z - localPosCopy.z;
+
+            // Project Isometric coordinates to screen-space delta
+            float screenDx = (dx - dy) * 32.0f * fZoomFactor;
+            float screenDy = (dx + dy) * 16.0f * fZoomFactor - (dz * 32.0f * fZoomFactor);
+
+            ImVec2 entScreenPos = ImVec2(screenCenter.x + screenDx, screenCenter.y + screenDy);
+
+            if (entScreenPos.x < -50.0f || entScreenPos.x > screenSize.x + 50.0f ||
+                entScreenPos.y < -50.0f || entScreenPos.y > screenSize.y + 50.0f)
+                continue;
+
+            float boxWidth = (std::max)(16.0f, 32.0f * (1.0f - (ent.distance / fESPMaxDistance) * 0.5f));
+            float boxHeight = boxWidth * 1.8f;
+
+            ImVec2 boxMin = ImVec2(entScreenPos.x - boxWidth * 0.5f, entScreenPos.y - boxHeight);
+            ImVec2 boxMax = ImVec2(entScreenPos.x + boxWidth * 0.5f, entScreenPos.y);
+
+            ImU32 boxColor = ent.isPlayer ? ImColor(0, 200, 255, 220) : ImColor(220, 40, 40, 220);
+
+            if (bESPShowBoxes) {
+                draw->AddRect(boxMin, boxMax, boxColor, 0.0f, 0, 1.5f);
+                draw->AddRect(ImVec2(boxMin.x - 1, boxMin.y - 1), ImVec2(boxMax.x + 1, boxMax.y + 1), ImColor(0, 0, 0, 160), 0.0f, 0, 1.0f);
+            }
+
+            if (bESPShowDistance) {
+                char distText[64];
+                snprintf(distText, sizeof(distText), "%s [%.1fm]", ent.name.c_str(), ent.distance);
+                draw->AddText(ImVec2(boxMin.x, boxMax.y + 2.0f), ImColor(255, 255, 255, 230), distText);
+            }
+        }
+    }
+
+    void RenderOverlay() {
+        if (!bEnableHUDOverlay)
+            return;
+
+        PlayerPos localPosCopy;
+        std::vector<TargetEntity> entitiesCopy;
+        {
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            localPosCopy = g_LocalPlayerPos;
+            entitiesCopy = g_Entities;
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(15.0f, 15.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(0.85f);
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                                 ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoFocusOnAppearing |
+                                 ImGuiWindowFlags_NoNav;
+
+        if (ImGui::Begin("##ValkurHUDOverlay", nullptr, flags)) {
+            ImGui::TextColored(ImVec4(0.82f, 0.16f, 0.14f, 1.0f), "Valkur HUD");
+            ImGui::Separator();
+
+            if (bShowLocalCoords) {
+                if (localPosCopy.valid) {
+                    ImGui::Text("Local Pos: X: %.1f  Y: %.1f  Z: %.1f", localPosCopy.x, localPosCopy.y, localPosCopy.z);
+                } else {
+                    ImGui::TextDisabled("Local Pos: Waiting for player spawn...");
+                }
+            }
+
+            if (bShowNearbyPlayersList) {
+                std::vector<TargetEntity> nearbyPlayers;
+                for (const auto& ent : entitiesCopy) {
+                    if (ent.isPlayer) {
+                        nearbyPlayers.push_back(ent);
+                    }
+                }
+
+                ImGui::Spacing();
+                ImGui::Text("Nearby Players (%d):", (int)nearbyPlayers.size());
+
+                if (nearbyPlayers.empty()) {
+                    ImGui::TextDisabled("  No players nearby");
+                } else {
+                    for (const auto& player : nearbyPlayers) {
+                        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "  * %s", player.name.c_str());
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(%.1fm) [X:%.1f, Y:%.1f, Z:%.1f]", player.distance, player.x, player.y, player.z);
+                    }
+                }
+            }
+
+            if (bShowNearbyZombiesList) {
+                std::vector<TargetEntity> nearbyZombies;
+                for (const auto& ent : entitiesCopy) {
+                    if (ent.isZombie) {
+                        nearbyZombies.push_back(ent);
+                    }
+                }
+
+                ImGui::Spacing();
+                ImGui::Text("Nearby Zombies (%d):", (int)nearbyZombies.size());
+
+                if (nearbyZombies.empty()) {
+                    ImGui::TextDisabled("  No zombies nearby");
+                } else {
+                    int maxDisplay = (std::min)((int)nearbyZombies.size(), 5);
+                    for (int i = 0; i < maxDisplay; i++) {
+                        const auto& z = nearbyZombies[i];
+                        ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "  * Zombie #%d", i + 1);
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(%.1fm) [X:%.1f, Y:%.1f, Z:%.1f]", z.distance, z.x, z.y, z.z);
+                    }
+                    if ((int)nearbyZombies.size() > 5) {
+                        ImGui::TextDisabled("  ... and %d more zombies", (int)nearbyZombies.size() - 5);
+                    }
+                }
+            }
+
+            if (bShowJNIDebug) {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "[Debug Status]");
+                ImGui::Text("  JVM Hook: %s [0x%llX]", g_JNIDebug.jvmHooked ? "OK" : "FAIL", (unsigned long long)g_JNIDebug.jvmAddr);
+                ImGui::Text("  JNI Attach: %s [0x%llX]", g_JNIDebug.jniAttached ? "OK" : "DETACHED", (unsigned long long)g_JNIDebug.jniAddr);
+                ImGui::Text("  IsoPlayer: %s", g_JNIDebug.playerInstanceValid ? "OK (Loaded)" : "Searching...");
+                ImGui::Text("  World Cell: %s", g_JNIDebug.currentCellValid ? "OK (Loaded)" : "Searching...");
+                ImGui::Text("  Cell Objects: %d (Objects), %d (Zombies)", g_JNIDebug.objectListSize, g_JNIDebug.zombieListSize);
+                ImGui::Text("  Nearby Filtered: %d Zombies, %d Players", g_JNIDebug.zombieCount, g_JNIDebug.playerCount);
+                if (!g_JNIDebug.lastException.empty()) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Last Ex: %s", g_JNIDebug.lastException.c_str());
+                }
+                ImGui::Text("  FPS: %.1f", ImGui::GetIO().Framerate);
+            }
+        }
+        ImGui::End();
+    }
+}

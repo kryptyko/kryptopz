@@ -1,0 +1,215 @@
+#pragma once
+//#include "gui_includes.hpp"
+//#include "../sdk/ValkurSDK.h"
+//#include "../sdk/ValkurJava.h"
+//#include "../../jvm/calls/player.hpp"
+//#include "../../jvm/calls/skills.h"
+
+#include "../../console/console.hpp"
+#include "../../sdk/valkur_sdk.hpp"
+#include "../../sdk/valkur_java.hpp"
+#include "../../sdk/esp_radar.hpp"
+
+static bool SetDebug = false;
+
+inline void RenderPlayer() {
+    auto draw = ImGui::GetWindowDrawList();
+    auto pos = ImGui::GetWindowPos();
+    
+    static bool checkbox[10]{};
+    static bool checkbox2[6]{};
+
+    //static int combobox, sliderscalar = 0, sliderTemperature = 15;
+    //const char* combobox_items[5] = { "Admin", "Moderator", "Overseer", "GM", "Observer" };
+    const char* perkFieldList[] = {
+        "Fitness", "Strength", "Sprinting", "Lightfoot", "Nimble", "Sneak", "Axe", "Blunt",
+        "SmallBlunt", "LongBlade", "SmallBlade", "Spear", "Maintenance", "Woodwork", "Cooking",
+        "Farming", "Doctor", "Electricity", "MetalWelding", "Mechanics", "Tailoring", "Aiming",
+        "Reloading", "Fishing", "Trapping", "PlantScavenging"
+    };
+
+    draw->AddText(Fonts::medium, 15.0f, ImVec2(pos.x + 25, pos.y + 65), ImColor(1.0f, 1.0f, 1.0f, 0.8f), "Player Settings");
+
+    ImGui::SetCursorPos({ 25, 92 });
+    ImGui::BeginChild("##PlayerChild", ImVec2(235, 230), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+    {
+        //ImGui::BeginDisabled(GAME_STATE != GAME_STATES::IN_GAME);
+        try {
+            if (ImGui::Checkbox("God Mode", &checkbox[0])) {
+                ValkurSDK::Bindings::Player::CallMethod("setGodMod", checkbox[0]);
+                ValkurSDK::Bindings::Player::SetCheatDirect("GOD_MODE", checkbox[0]);
+            }
+            if (ImGui::Checkbox("Ghost Mode", &checkbox[1])) {
+                ValkurSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
+                ValkurSDK::Bindings::Player::SetCheatDirect("INVISIBLE", checkbox[1]);
+            }
+            if (ImGui::Checkbox("Unlimited Endurance", &checkbox[4])) {
+                ValkurSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
+                ValkurSDK::Bindings::Player::SetCheatDirect("UNLIMITED_ENDURANCE", checkbox[4]);
+            }
+            if (ImGui::Checkbox("Unlimited Carry", &checkbox[3])) {
+                ValkurSDK::Bindings::Player::SetUnlimitedCarry(checkbox[3]);
+            }
+
+            // Continuous override if enabled
+            if (checkbox[3]) {
+                ValkurSDK::Bindings::Player::SetUnlimitedCarry(true);
+            }
+            if (ImGui::Checkbox("No Clip", &checkbox[2])) {
+                ValkurSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
+                ValkurSDK::Bindings::Player::SetCheatDirect("NO_CLIP", checkbox[2]);
+            }
+            if (ImGui::Checkbox("Instant Actions", &checkbox[6])) {
+                ValkurSDK::Bindings::Player::CallMethod("setTimedActionInstantCheat", checkbox[6]);
+                ValkurSDK::Bindings::Player::SetCheatDirect("TIMED_ACTION_INSTANT", checkbox[6]);
+            }
+            if (ImGui::Button("Admin"))
+                ValkurSDK::Bindings::Player::CallMethod("setRole", "admin");
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Text("Visuals & Radar");
+            ImGui::Checkbox("Enable HUD Overlay", &ESPRadar::bEnableHUDOverlay);
+            ImGui::Checkbox("Show Local Coords", &ESPRadar::bShowLocalCoords);
+            ImGui::Checkbox("Show Nearby Players", &ESPRadar::bShowNearbyPlayersList);
+            ImGui::Checkbox("Show Nearby Zombies", &ESPRadar::bShowNearbyZombiesList);
+            ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
+            ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
+            ImGui::Checkbox("Zombie ESP", &ESPRadar::bEnableZombieESP);
+            ImGui::Checkbox("Player ESP", &ESPRadar::bEnablePlayerESP);
+            ImGui::Checkbox("ESP Boxes", &ESPRadar::bESPShowBoxes);
+            ImGui::Checkbox("ESP Distance", &ESPRadar::bESPShowDistance);
+            ImGui::SliderFloat("Max Dist", &ESPRadar::fESPMaxDistance, 10.0f, 150.0f, "%.0fm");
+        } catch (...) {
+            LOG("Error");
+        }
+        //ImGui::EndDisabled();
+
+        /*if (ImGui::Checkbox("Ghost Mode", &checkbox[1]))
+            ValkurSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
+
+        if (ImGui::Checkbox("No Clip", &checkbox[2]))
+            ValkurSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
+
+        if (ImGui::Checkbox("Unlimited Carry", &checkbox[3]))
+            ValkurSDK::Bindings::Player::CallMethod("setUnlimitedCarry", checkbox[3]);
+
+        if (ImGui::Checkbox("Unlimited Endurance", &checkbox[4]))
+            ValkurSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
+
+        if (ImGui::Checkbox("Night Vision", &checkbox[5]))
+            ValkurSDK::Bindings::Player::CallMethod("setWearingNightVisionGoggles", checkbox[5]);
+
+        if (ImGui::Checkbox("Instant Actions", &checkbox[6]))
+            ValkurSDK::Bindings::Player::CallMethod("setTimedActionInstantCheat", checkbox[6]);
+
+        if (ImGui::Checkbox("Hide Weapon Model", &checkbox[7]))
+            ValkurSDK::Bindings::Player::CallMethod("setHideWeaponModel", checkbox[7]);
+        ImGui::EndDisabled();
+
+        ImGui::Spacing();ImGui::Spacing();
+
+        ImGui::Text("Cheats");
+        if (ImGui::Checkbox("Build Cheat", &checkbox2[0]))
+            ValkurSDK::Bindings::Player::CallMethod("setBuildCheat", checkbox2[0]);
+
+        if (ImGui::Checkbox("Farming Cheat", &checkbox2[1]))
+            ValkurSDK::Bindings::Player::CallMethod("setFarmingCheat", checkbox2[1]);
+
+        if (ImGui::Checkbox("Health Cheat", &checkbox2[2]))
+            ValkurSDK::Bindings::Player::CallMethod("setHealthCheat", checkbox2[2]);
+
+        if (ImGui::Checkbox("Mechanics Cheat", &checkbox2[3]))
+            ValkurSDK::Bindings::Player::CallMethod("setMechanicsCheat", checkbox2[3]);
+
+        if (ImGui::Checkbox("Movables Cheat", &checkbox2[4]))
+            ValkurSDK::Bindings::Player::CallMethod("setMovablesCheat", checkbox2[4]);*/
+    }
+    ImGui::EndChild();
+
+    draw->AddText(Fonts::medium, 15.0f, ImVec2(pos.x + 285, pos.y + 65), ImColor(1.0f, 1.0f, 1.0f, 0.8f), "Other Settings");
+    ImGui::SetCursorPos({ 285, 92 });
+    ImGui::BeginGroup(); {
+        static int perkIndex = 0;
+        const char* selectedPerk = perkFieldList[perkIndex];
+                
+        // ImGui::Text("GameMode -> %s", GAME_MODE);
+        // ImGui::Text("GameDifficulty -> %s", GAME_DIFFICULTY);
+        
+        /*if (ImGui::Button("Inventory")) {
+            ValkurSDK::Bindings::Player::GetInventoryItems();
+        }*/
+        ImGui::SameLine();
+        /*if (ImGui::Button("Java Debug")) {
+            ValkurSDK::Bindings::Player::JavaDebug();
+        }*/
+
+        /*if(ImGui::Checkbox("Debug Mode", &SetDebug))
+            ValkurSDK::Bindings::Game::SetDebug(SetDebug);*/
+            
+        ImGui::BeginChild("##LevelUpCombo", ImVec2(180, 43), false, ImGuiWindowFlags_NoScrollbar);
+            ImGui::SetNextItemWidth(60.0f);
+            ImGui::Combo("Level Up Skill", &perkIndex, perkFieldList, IM_ARRAYSIZE(perkFieldList));
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 21);
+        //if (ImGui::ArrowButton("##left", ImGuiDir_Left))
+            //LosePerks(selectedPerk);
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 21);
+        //if (ImGui::ArrowButton("##right", ImGuiDir_Right))
+            //LevelUpPerks(selectedPerk);
+
+        ImGui::Spacing();
+
+        /*if (ImGui::Combo("Access Level", &combobox, combobox_items, IM_ARRAYSIZE(combobox_items)))
+            CallVoidMethodOnPlayer("setAccessLevel", combobox_items);
+        ImGui::Text("Access Level -> ", &combobox_items[combobox]);
+        ImGui::Text("Access Level -> ", combobox);*/
+
+        /*if (ImGui::Checkbox("Set On Fire", &checkbox2[5]))
+            CallVoidMethodOnPlayer("setOnFire", &checkbox2[5]);*/
+
+        /*ImGui::SliderInt("Temperature", &sliderTemperature, 15, 65, "%d%", ImGuiSliderFlags_NoInput);
+        if (ImGui::Button("Set"))
+            CallVoidMethodOnPlayer("setTemperature", &sliderTemperature);
+        ImGui::Text("Debug Temperature -> ", sliderTemperature);*/
+
+        /*sLocation Location = { 0, 0, 0 };
+        if (ImGui::Button("Update Location"))
+            Location = GetLocation();
+        ImGui::Text("Debug Position -> %s - %s - %s", Location.x, Location.y, Location.z);
+        
+        ImGui::BeginChild("##TorchChild", ImVec2(250, 32), false, ImGuiWindowFlags_NoScrollbar);
+            static float sliderTorchDist = 0.06f;
+            ImGui::SetNextItemWidth(60.0f);
+            if (ImGui::SliderFloat("MaxSpeed", &sliderTorchDist, 0, 300, "%.1f", ImGuiSliderFlags_NoInput))
+            {
+                const jclass isoPlayerClass = javaGlobals.classes.isoPlayerClass;
+                const jmethodID TorchDistmethodId = javaGlobals.g_jniEnv->GetMethodID(isoPlayerClass, "setMoveSpeed", "(F)V");
+                javaGlobals.g_jniEnv->CallVoidMethod(isoPlayerClass, TorchDistmethodId, sliderTorchDist);
+                
+                //mpTorchDistValue = javaGlobals.g_jniEnv->GetFloatField(isoPlayerClass, TorchDistmethodId);
+                //javaGlobals.g_jniEnv->SetFloatField(isoPlayerClass, TorchDistmethodId, static_cast<jfloat>(sliderTorchDist));
+            }
+        ImGui::EndChild();
+        ImGui::Text("Debug Dist -> %.2f", mpTorchDistValue);
+
+        if (ImGui::Checkbox("Toggle Torch Cone", &checkbox2[5])) 
+        {
+            const jclass isoPlayerClass = javaGlobals.classes.isoPlayerClass;
+            const jfieldID methodId = javaGlobals.g_jniEnv->GetFieldID(isoPlayerClass, "mpTorchCone", "Z");
+            mpTorchConeValue = javaGlobals.g_jniEnv->GetBooleanField(isoPlayerClass, methodId);
+            javaGlobals.g_jniEnv->SetBooleanField(isoPlayerClass, methodId, static_cast<jboolean>(checkbox2[5]));
+        }
+        ImGui::Text("Debug Cone -> %s", mpTorchConeValue ? "True" : "False");
+
+        if (ImGui::Button("Update Kills"))
+        {
+            const jclass isoPlayerClass = javaGlobals.classes.isoPlayerClass;
+            const jmethodID TorchDistmethodId = javaGlobals.g_jniEnv->GetMethodID(isoPlayerClass, "setZombieKills", "(I)V");
+            javaGlobals.g_jniEnv->CallVoidMethod(isoPlayerClass, TorchDistmethodId, 5000);
+        }*/
+    }
+    ImGui::EndGroup();
+}
