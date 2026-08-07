@@ -497,82 +497,105 @@ namespace ESPRadar {
                             env->DeleteLocalRef(gameClientClass2);
                         }
 
-                        // Fetch World Items from IsoCell.getProcessWorldItems()
+                        // Fetch World Items from Grid Squares (Throttled to 1 per second)
+                        static std::vector<TargetEntity> cachedItems;
+                        static std::chrono::steady_clock::time_point lastItemScan = std::chrono::steady_clock::now();
+
                         if (bEnableItems) {
-                            jmethodID getProcessWorldItemsMethod = env->GetMethodID(isoCellClass, "getProcessWorldItems", "()Ljava/util/ArrayList;");
-                            if (!checkException("GetMethodID getProcessWorldItems") && getProcessWorldItemsMethod != nullptr) {
-                                jobject worldItemsListObj = env->CallObjectMethod(currentCellObj, getProcessWorldItemsMethod);
-                                if (!checkException("CallObjectMethod getProcessWorldItems") && worldItemsListObj != nullptr) {
-                                    jclass arrayListClass = FindClassSafe(env, "java/util/ArrayList");
-                                    jmethodID sizeMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "size", "()I") : nullptr;
-                                    jmethodID getMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "get", "(I)Ljava/lang/Object;") : nullptr;
+                            auto now = std::chrono::steady_clock::now();
+                            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastItemScan).count() > 1000) {
+                                lastItemScan = now;
+                                cachedItems.clear();
 
-                                    if (sizeMethod != nullptr && getMethod != nullptr) {
-                                        jint itemCount = env->CallIntMethod(worldItemsListObj, sizeMethod);
-                                        checkException("CallIntMethod size (Items)");
+                                jmethodID getGridSquareMethod = env->GetMethodID(isoCellClass, "getGridSquare", "(III)Lzombie/iso/IsoGridSquare;");
+                                jclass gridSquareClass = FindClassSafe(env, "zombie/iso/IsoGridSquare");
+                                jmethodID getWorldObjectsMethod = (gridSquareClass != nullptr) ? env->GetMethodID(gridSquareClass, "getWorldObjects", "()Ljava/util/ArrayList;") : nullptr;
 
-                                        jclass isoItemClass = FindClassSafe(env, "zombie/iso/objects/IsoWorldInventoryObject");
-                                        jmethodID iGetX = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getX", "()F") : nullptr;
-                                        jmethodID iGetY = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getY", "()F") : nullptr;
-                                        jmethodID iGetZ = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getZ", "()F") : nullptr;
-                                        jmethodID iGetItem = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getItem", "()Lzombie/inventory/InventoryItem;") : nullptr;
-                                        
-                                        jclass invItemClass = FindClassSafe(env, "zombie/inventory/InventoryItem");
-                                        jmethodID invGetName = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getName", "()Ljava/lang/String;") : nullptr;
+                                jclass arrayListClass = FindClassSafe(env, "java/util/ArrayList");
+                                jmethodID sizeMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "size", "()I") : nullptr;
+                                jmethodID getMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "get", "(I)Ljava/lang/Object;") : nullptr;
 
-                                        for (jint i = 0; i < itemCount; i++) {
-                                            jobject itemObj = env->CallObjectMethod(worldItemsListObj, getMethod, i);
-                                            if (checkException("CallObjectMethod get (Items)") || itemObj == nullptr) continue;
+                                jclass isoItemClass = FindClassSafe(env, "zombie/iso/objects/IsoWorldInventoryObject");
+                                jmethodID iGetX = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getX", "()F") : nullptr;
+                                jmethodID iGetY = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getY", "()F") : nullptr;
+                                jmethodID iGetZ = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getZ", "()F") : nullptr;
+                                jmethodID iGetItem = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getItem", "()Lzombie/inventory/InventoryItem;") : nullptr;
+                                
+                                jclass invItemClass = FindClassSafe(env, "zombie/inventory/InventoryItem");
+                                jmethodID invGetName = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getName", "()Ljava/lang/String;") : nullptr;
 
-                                            if (isoItemClass != nullptr && env->IsInstanceOf(itemObj, isoItemClass)) {
-                                                float ix = (iGetX != nullptr) ? env->CallFloatMethod(itemObj, iGetX) : 0.0f;
-                                                float iy = (iGetY != nullptr) ? env->CallFloatMethod(itemObj, iGetY) : 0.0f;
-                                                float iz = (iGetZ != nullptr) ? env->CallFloatMethod(itemObj, iGetZ) : 0.0f;
-                                                checkException("CallFloatMethod getX/Y/Z (Items)");
+                                int minX = (int)px - 30;
+                                int maxX = (int)px + 30;
+                                int minY = (int)py - 30;
+                                int maxY = (int)py + 30;
+                                int z = (int)pz;
 
-                                                float dx = ix - px;
-                                                float dy = iy - py;
-                                                float dist = std::sqrt(dx * dx + dy * dy);
+                                if (getGridSquareMethod && getWorldObjectsMethod && sizeMethod && getMethod && iGetX) {
+                                    for (int x = minX; x <= maxX; x++) {
+                                        for (int y = minY; y <= maxY; y++) {
+                                            jobject squareObj = env->CallObjectMethod(currentCellObj, getGridSquareMethod, x, y, z);
+                                            if (squareObj != nullptr) {
+                                                jobject worldObjectsListObj = env->CallObjectMethod(squareObj, getWorldObjectsMethod);
+                                                if (worldObjectsListObj != nullptr) {
+                                                    jint itemCount = env->CallIntMethod(worldObjectsListObj, sizeMethod);
+                                                    for (jint i = 0; i < itemCount; i++) {
+                                                        jobject itemObj = env->CallObjectMethod(worldObjectsListObj, getMethod, i);
+                                                        if (itemObj != nullptr) {
+                                                            if (isoItemClass != nullptr && env->IsInstanceOf(itemObj, isoItemClass)) {
+                                                                float ix = env->CallFloatMethod(itemObj, iGetX);
+                                                                float iy = env->CallFloatMethod(itemObj, iGetY);
+                                                                float iz = env->CallFloatMethod(itemObj, iGetZ);
 
-                                                if (dist <= fESPMaxDistance) {
-                                                    TargetEntity ent;
-                                                    ent.x = ix;
-                                                    ent.y = iy;
-                                                    ent.z = iz;
-                                                    ent.isZombie = false;
-                                                    ent.isPlayer = false;
-                                                    ent.isDead = false;
-                                                    ent.isItem = true;
-                                                    ent.distance = dist;
-                                                    ent.name = "Item";
+                                                                TargetEntity ent;
+                                                                ent.x = ix;
+                                                                ent.y = iy;
+                                                                ent.z = iz;
+                                                                ent.isZombie = false;
+                                                                ent.isPlayer = false;
+                                                                ent.isDead = false;
+                                                                ent.isItem = true;
+                                                                ent.name = "Item";
 
-                                                    // Get exact item name
-                                                    if (iGetItem != nullptr && invGetName != nullptr) {
-                                                        jobject invItemObj = env->CallObjectMethod(itemObj, iGetItem);
-                                                        if (!checkException("CallObjectMethod getItem") && invItemObj != nullptr) {
-                                                            jstring nameStr = (jstring)env->CallObjectMethod(invItemObj, invGetName);
-                                                            if (!checkException("CallObjectMethod getName") && nameStr != nullptr) {
-                                                                const char* cName = env->GetStringUTFChars(nameStr, nullptr);
-                                                                if (cName) {
-                                                                    ent.name = cName;
-                                                                    env->ReleaseStringUTFChars(nameStr, cName);
+                                                                if (iGetItem != nullptr && invGetName != nullptr) {
+                                                                    jobject invItemObj = env->CallObjectMethod(itemObj, iGetItem);
+                                                                    if (invItemObj != nullptr) {
+                                                                        jstring nameStr = (jstring)env->CallObjectMethod(invItemObj, invGetName);
+                                                                        if (nameStr != nullptr) {
+                                                                            const char* cName = env->GetStringUTFChars(nameStr, nullptr);
+                                                                            if (cName) {
+                                                                                ent.name = cName;
+                                                                                env->ReleaseStringUTFChars(nameStr, cName);
+                                                                            }
+                                                                            env->DeleteLocalRef(nameStr);
+                                                                        }
+                                                                        env->DeleteLocalRef(invItemObj);
+                                                                    }
                                                                 }
-                                                                env->DeleteLocalRef(nameStr);
+                                                                cachedItems.push_back(ent);
                                                             }
-                                                            env->DeleteLocalRef(invItemObj);
+                                                            env->DeleteLocalRef(itemObj);
                                                         }
                                                     }
-
-                                                    newEntities.push_back(ent);
+                                                    env->DeleteLocalRef(worldObjectsListObj);
                                                 }
+                                                env->DeleteLocalRef(squareObj);
                                             }
-                                            env->DeleteLocalRef(itemObj);
                                         }
-                                        if (invItemClass != nullptr) env->DeleteLocalRef(invItemClass);
-                                        if (isoItemClass != nullptr) env->DeleteLocalRef(isoItemClass);
                                     }
-                                    if (arrayListClass != nullptr) env->DeleteLocalRef(arrayListClass);
-                                    env->DeleteLocalRef(worldItemsListObj);
+                                }
+                                if (invItemClass) env->DeleteLocalRef(invItemClass);
+                                if (isoItemClass) env->DeleteLocalRef(isoItemClass);
+                                if (arrayListClass) env->DeleteLocalRef(arrayListClass);
+                                if (gridSquareClass) env->DeleteLocalRef(gridSquareClass);
+                            }
+                            
+                            // Add cached items to newEntities, updating distance
+                            for (auto& item : cachedItems) {
+                                float dx = item.x - px;
+                                float dy = item.y - py;
+                                item.distance = std::sqrt(dx * dx + dy * dy);
+                                if (item.distance <= fESPMaxDistance) {
+                                    newEntities.push_back(item);
                                 }
                             }
                         }
