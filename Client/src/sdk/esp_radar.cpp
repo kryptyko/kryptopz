@@ -528,9 +528,13 @@ namespace ESPRadar {
         if (!bEnableRadar)
             return;
 
+        // Set the background color to be fully transparent for the window itself
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        
         ImGui::SetNextWindowSize(ImVec2(220, 240), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin("2D Radar", &bEnableRadar, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             ImGui::End();
+            ImGui::PopStyleColor();
             return;
         }
 
@@ -543,8 +547,8 @@ namespace ESPRadar {
         ImVec2 center = ImVec2(winPos.x + winSize.x * 0.5f, contentTop + contentHeight * 0.5f);
         float radius = (std::min)(winSize.x * 0.45f, contentHeight * 0.45f);
 
-        // Draw radar background circle & grid lines
-        draw->AddCircleFilled(center, radius, ImColor(20, 20, 20, 220));
+        // Draw radar background circle & grid lines (Made more transparent: alpha 220 -> 140)
+        draw->AddCircleFilled(center, radius, ImColor(20, 20, 20, 140));
         draw->AddCircle(center, radius, ImColor(200, 40, 40, 255), 32, 2.0f);
         draw->AddCircle(center, radius * 0.66f, ImColor(80, 80, 80, 150), 32, 1.0f);
         draw->AddCircle(center, radius * 0.33f, ImColor(80, 80, 80, 150), 32, 1.0f);
@@ -595,6 +599,7 @@ namespace ESPRadar {
         ImGui::SliderFloat("##Zoom", &fRadarScale, 1.0f, 8.0f, "Zoom: %.1fx");
 
         ImGui::End();
+        ImGui::PopStyleColor();
     }
 
     void RenderESP() {
