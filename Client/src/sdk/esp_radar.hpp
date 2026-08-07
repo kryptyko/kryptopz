@@ -14,6 +14,7 @@ struct TargetEntity {
     bool isZombie = false;
     bool isPlayer = false;
     bool isDead = false;
+    bool isItem = false;
     float distance = 0.0f;
     std::string name;
 };
@@ -44,6 +45,7 @@ namespace ESPRadar {
     inline bool bEnableRadar = true;
     inline bool bEnableZombieESP = true;
     inline bool bEnablePlayerESP = true;
+    inline bool bEnableItems = true;
     inline bool bESPShowBoxes = true;
     inline bool bESPShowHealth = true;
     inline bool bESPShowDistance = true;

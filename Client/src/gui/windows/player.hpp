@@ -75,6 +75,7 @@ inline void RenderPlayer() {
             ImGui::Checkbox("Show Nearby Zombies", &ESPRadar::bShowNearbyZombiesList);
             ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
             ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
+            ImGui::Checkbox("Item ESP", &ESPRadar::bEnableItems);
             ImGui::Checkbox("Zombie ESP", &ESPRadar::bEnableZombieESP);
             ImGui::Checkbox("Player ESP", &ESPRadar::bEnablePlayerESP);
             ImGui::Checkbox("ESP Boxes", &ESPRadar::bESPShowBoxes);

@@ -497,6 +497,63 @@ namespace ESPRadar {
                             env->DeleteLocalRef(gameClientClass2);
                         }
 
+                        // Fetch World Items from IsoCell.getProcessWorldItems()
+                        if (bEnableItems) {
+                            jmethodID getProcessWorldItemsMethod = env->GetMethodID(isoCellClass, "getProcessWorldItems", "()Ljava/util/ArrayList;");
+                            if (!checkException("GetMethodID getProcessWorldItems") && getProcessWorldItemsMethod != nullptr) {
+                                jobject worldItemsListObj = env->CallObjectMethod(currentCellObj, getProcessWorldItemsMethod);
+                                if (!checkException("CallObjectMethod getProcessWorldItems") && worldItemsListObj != nullptr) {
+                                    jclass arrayListClass = FindClassSafe(env, "java/util/ArrayList");
+                                    jmethodID sizeMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "size", "()I") : nullptr;
+                                    jmethodID getMethod = (arrayListClass != nullptr) ? env->GetMethodID(arrayListClass, "get", "(I)Ljava/lang/Object;") : nullptr;
+
+                                    if (sizeMethod != nullptr && getMethod != nullptr) {
+                                        jint itemCount = env->CallIntMethod(worldItemsListObj, sizeMethod);
+                                        checkException("CallIntMethod size (Items)");
+
+                                        jclass isoItemClass = FindClassSafe(env, "zombie/iso/objects/IsoWorldInventoryObject");
+                                        jmethodID iGetX = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getX", "()F") : nullptr;
+                                        jmethodID iGetY = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getY", "()F") : nullptr;
+                                        jmethodID iGetZ = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getZ", "()F") : nullptr;
+
+                                        for (jint i = 0; i < itemCount; i++) {
+                                            jobject itemObj = env->CallObjectMethod(worldItemsListObj, getMethod, i);
+                                            if (checkException("CallObjectMethod get (Items)") || itemObj == nullptr) continue;
+
+                                            if (isoItemClass != nullptr && env->IsInstanceOf(itemObj, isoItemClass)) {
+                                                float ix = (iGetX != nullptr) ? env->CallFloatMethod(itemObj, iGetX) : 0.0f;
+                                                float iy = (iGetY != nullptr) ? env->CallFloatMethod(itemObj, iGetY) : 0.0f;
+                                                float iz = (iGetZ != nullptr) ? env->CallFloatMethod(itemObj, iGetZ) : 0.0f;
+                                                checkException("CallFloatMethod getX/Y/Z (Items)");
+
+                                                float dx = ix - px;
+                                                float dy = iy - py;
+                                                float dist = std::sqrt(dx * dx + dy * dy);
+
+                                                if (dist <= fESPMaxDistance) {
+                                                    TargetEntity ent;
+                                                    ent.x = ix;
+                                                    ent.y = iy;
+                                                    ent.z = iz;
+                                                    ent.isZombie = false;
+                                                    ent.isPlayer = false;
+                                                    ent.isDead = false;
+                                                    ent.isItem = true;
+                                                    ent.distance = dist;
+                                                    ent.name = "Item";
+                                                    newEntities.push_back(ent);
+                                                }
+                                            }
+                                            env->DeleteLocalRef(itemObj);
+                                        }
+                                        if (isoItemClass != nullptr) env->DeleteLocalRef(isoItemClass);
+                                    }
+                                    if (arrayListClass != nullptr) env->DeleteLocalRef(arrayListClass);
+                                    env->DeleteLocalRef(worldItemsListObj);
+                                }
+                            }
+                        }
+
                         env->DeleteLocalRef(currentCellObj);
                     }
                     if (isoCellClass != nullptr) env->DeleteLocalRef(isoCellClass);
@@ -587,9 +644,10 @@ namespace ESPRadar {
                 }
 
                 ImVec2 dotPos = ImVec2(center.x + rx, center.y + ry);
-                ImU32 dotColor = ent.isPlayer ? ImColor(50, 150, 255, 255) : ImColor(240, 50, 50, 240);
+                ImU32 dotColor = ent.isPlayer ? ImColor(50, 150, 255, 255) : (ent.isItem ? ImColor(255, 200, 0, 255) : ImColor(240, 50, 50, 240));
+                float dotSize = ent.isItem ? 2.0f : 3.5f;
 
-                draw->AddCircleFilled(dotPos, 3.5f, dotColor);
+                draw->AddCircleFilled(dotPos, dotSize, dotColor);
             }
         }
 
@@ -624,6 +682,7 @@ namespace ESPRadar {
         for (const auto& ent : entitiesCopy) {
             if (ent.isZombie && !bEnableZombieESP) continue;
             if (ent.isPlayer && !bEnablePlayerESP) continue;
+            if (ent.isItem && !bEnableItems) continue;
 
             float dx = ent.x - localPosCopy.x;
             float dy = ent.y - localPosCopy.y;
@@ -640,12 +699,12 @@ namespace ESPRadar {
                 continue;
 
             float boxWidth = (std::max)(16.0f, 32.0f * (1.0f - (ent.distance / fESPMaxDistance) * 0.5f));
-            float boxHeight = boxWidth * 1.8f;
+            float boxHeight = ent.isItem ? boxWidth : boxWidth * 1.8f;
+
+            ImU32 boxColor = ent.isPlayer ? ImColor(50, 200, 255, 220) : (ent.isItem ? ImColor(255, 200, 0, 220) : ImColor(220, 40, 40, 220));
 
             ImVec2 boxMin = ImVec2(entScreenPos.x - boxWidth * 0.5f, entScreenPos.y - boxHeight);
             ImVec2 boxMax = ImVec2(entScreenPos.x + boxWidth * 0.5f, entScreenPos.y);
-
-            ImU32 boxColor = ent.isPlayer ? ImColor(0, 200, 255, 220) : ImColor(220, 40, 40, 220);
 
             if (bESPShowBoxes) {
                 draw->AddRect(boxMin, boxMax, boxColor, 0.0f, 0, 1.5f);
