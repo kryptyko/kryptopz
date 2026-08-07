@@ -515,6 +515,10 @@ namespace ESPRadar {
                                         jmethodID iGetX = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getX", "()F") : nullptr;
                                         jmethodID iGetY = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getY", "()F") : nullptr;
                                         jmethodID iGetZ = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getZ", "()F") : nullptr;
+                                        jmethodID iGetItem = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getItem", "()Lzombie/inventory/InventoryItem;") : nullptr;
+                                        
+                                        jclass invItemClass = FindClassSafe(env, "zombie/inventory/InventoryItem");
+                                        jmethodID invGetName = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getName", "()Ljava/lang/String;") : nullptr;
 
                                         for (jint i = 0; i < itemCount; i++) {
                                             jobject itemObj = env->CallObjectMethod(worldItemsListObj, getMethod, i);
@@ -541,11 +545,30 @@ namespace ESPRadar {
                                                     ent.isItem = true;
                                                     ent.distance = dist;
                                                     ent.name = "Item";
+
+                                                    // Get exact item name
+                                                    if (iGetItem != nullptr && invGetName != nullptr) {
+                                                        jobject invItemObj = env->CallObjectMethod(itemObj, iGetItem);
+                                                        if (!checkException("CallObjectMethod getItem") && invItemObj != nullptr) {
+                                                            jstring nameStr = (jstring)env->CallObjectMethod(invItemObj, invGetName);
+                                                            if (!checkException("CallObjectMethod getName") && nameStr != nullptr) {
+                                                                const char* cName = env->GetStringUTFChars(nameStr, nullptr);
+                                                                if (cName) {
+                                                                    ent.name = cName;
+                                                                    env->ReleaseStringUTFChars(nameStr, cName);
+                                                                }
+                                                                env->DeleteLocalRef(nameStr);
+                                                            }
+                                                            env->DeleteLocalRef(invItemObj);
+                                                        }
+                                                    }
+
                                                     newEntities.push_back(ent);
                                                 }
                                             }
                                             env->DeleteLocalRef(itemObj);
                                         }
+                                        if (invItemClass != nullptr) env->DeleteLocalRef(invItemClass);
                                         if (isoItemClass != nullptr) env->DeleteLocalRef(isoItemClass);
                                     }
                                     if (arrayListClass != nullptr) env->DeleteLocalRef(arrayListClass);
