@@ -1,13 +1,13 @@
 #pragma once
 //#include "gui_includes.hpp"
-//#include "../sdk/ValkurSDK.h"
-//#include "../sdk/ValkurJava.h"
+//#include "../sdk/KryptopzSDK.h"
+//#include "../sdk/KryptopzJava.h"
 //#include "../../jvm/calls/player.hpp"
 //#include "../../jvm/calls/skills.h"
 
 #include "../../console/console.hpp"
-#include "../../sdk/valkur_sdk.hpp"
-#include "../../sdk/valkur_java.hpp"
+#include "../../sdk/kryptopz_sdk.hpp"
+#include "../../sdk/kryptopz_java.hpp"
 #include "../../sdk/esp_radar.hpp"
 
 static bool SetDebug = false;
@@ -36,35 +36,35 @@ inline void RenderPlayer() {
         //ImGui::BeginDisabled(GAME_STATE != GAME_STATES::IN_GAME);
         try {
             if (ImGui::Checkbox("God Mode", &checkbox[0])) {
-                ValkurSDK::Bindings::Player::CallMethod("setGodMod", checkbox[0]);
-                ValkurSDK::Bindings::Player::SetCheatDirect("GOD_MODE", checkbox[0]);
+                KryptopzSDK::Bindings::Player::CallMethod("setGodMod", checkbox[0]);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("GOD_MODE", checkbox[0]);
             }
             if (ImGui::Checkbox("Ghost Mode", &checkbox[1])) {
-                ValkurSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
-                ValkurSDK::Bindings::Player::SetCheatDirect("INVISIBLE", checkbox[1]);
+                KryptopzSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("INVISIBLE", checkbox[1]);
             }
             if (ImGui::Checkbox("Unlimited Endurance", &checkbox[4])) {
-                ValkurSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
-                ValkurSDK::Bindings::Player::SetCheatDirect("UNLIMITED_ENDURANCE", checkbox[4]);
+                KryptopzSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("UNLIMITED_ENDURANCE", checkbox[4]);
             }
             if (ImGui::Checkbox("Unlimited Carry", &checkbox[3])) {
-                ValkurSDK::Bindings::Player::SetUnlimitedCarry(checkbox[3]);
+                KryptopzSDK::Bindings::Player::SetUnlimitedCarry(checkbox[3]);
             }
 
             // Continuous override if enabled
             if (checkbox[3]) {
-                ValkurSDK::Bindings::Player::SetUnlimitedCarry(true);
+                KryptopzSDK::Bindings::Player::SetUnlimitedCarry(true);
             }
             if (ImGui::Checkbox("No Clip", &checkbox[2])) {
-                ValkurSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
-                ValkurSDK::Bindings::Player::SetCheatDirect("NO_CLIP", checkbox[2]);
+                KryptopzSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("NO_CLIP", checkbox[2]);
             }
             if (ImGui::Checkbox("Instant Actions", &checkbox[6])) {
-                ValkurSDK::Bindings::Player::CallMethod("setTimedActionInstantCheat", checkbox[6]);
-                ValkurSDK::Bindings::Player::SetCheatDirect("TIMED_ACTION_INSTANT", checkbox[6]);
+                KryptopzSDK::Bindings::Player::CallMethod("setTimedActionInstantCheat", checkbox[6]);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("TIMED_ACTION_INSTANT", checkbox[6]);
             }
             if (ImGui::Button("Admin"))
-                ValkurSDK::Bindings::Player::CallMethod("setRole", "admin");
+                KryptopzSDK::Bindings::Player::CallMethod("setRole", "admin");
 
             ImGui::Spacing();
             ImGui::Separator();
@@ -86,44 +86,44 @@ inline void RenderPlayer() {
         //ImGui::EndDisabled();
 
         /*if (ImGui::Checkbox("Ghost Mode", &checkbox[1]))
-            ValkurSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
+            KryptopzSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
 
         if (ImGui::Checkbox("No Clip", &checkbox[2]))
-            ValkurSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
+            KryptopzSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
 
         if (ImGui::Checkbox("Unlimited Carry", &checkbox[3]))
-            ValkurSDK::Bindings::Player::CallMethod("setUnlimitedCarry", checkbox[3]);
+            KryptopzSDK::Bindings::Player::CallMethod("setUnlimitedCarry", checkbox[3]);
 
         if (ImGui::Checkbox("Unlimited Endurance", &checkbox[4]))
-            ValkurSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
+            KryptopzSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
 
         if (ImGui::Checkbox("Night Vision", &checkbox[5]))
-            ValkurSDK::Bindings::Player::CallMethod("setWearingNightVisionGoggles", checkbox[5]);
+            KryptopzSDK::Bindings::Player::CallMethod("setWearingNightVisionGoggles", checkbox[5]);
 
         if (ImGui::Checkbox("Instant Actions", &checkbox[6]))
-            ValkurSDK::Bindings::Player::CallMethod("setTimedActionInstantCheat", checkbox[6]);
+            KryptopzSDK::Bindings::Player::CallMethod("setTimedActionInstantCheat", checkbox[6]);
 
         if (ImGui::Checkbox("Hide Weapon Model", &checkbox[7]))
-            ValkurSDK::Bindings::Player::CallMethod("setHideWeaponModel", checkbox[7]);
+            KryptopzSDK::Bindings::Player::CallMethod("setHideWeaponModel", checkbox[7]);
         ImGui::EndDisabled();
 
         ImGui::Spacing();ImGui::Spacing();
 
         ImGui::Text("Cheats");
         if (ImGui::Checkbox("Build Cheat", &checkbox2[0]))
-            ValkurSDK::Bindings::Player::CallMethod("setBuildCheat", checkbox2[0]);
+            KryptopzSDK::Bindings::Player::CallMethod("setBuildCheat", checkbox2[0]);
 
         if (ImGui::Checkbox("Farming Cheat", &checkbox2[1]))
-            ValkurSDK::Bindings::Player::CallMethod("setFarmingCheat", checkbox2[1]);
+            KryptopzSDK::Bindings::Player::CallMethod("setFarmingCheat", checkbox2[1]);
 
         if (ImGui::Checkbox("Health Cheat", &checkbox2[2]))
-            ValkurSDK::Bindings::Player::CallMethod("setHealthCheat", checkbox2[2]);
+            KryptopzSDK::Bindings::Player::CallMethod("setHealthCheat", checkbox2[2]);
 
         if (ImGui::Checkbox("Mechanics Cheat", &checkbox2[3]))
-            ValkurSDK::Bindings::Player::CallMethod("setMechanicsCheat", checkbox2[3]);
+            KryptopzSDK::Bindings::Player::CallMethod("setMechanicsCheat", checkbox2[3]);
 
         if (ImGui::Checkbox("Movables Cheat", &checkbox2[4]))
-            ValkurSDK::Bindings::Player::CallMethod("setMovablesCheat", checkbox2[4]);*/
+            KryptopzSDK::Bindings::Player::CallMethod("setMovablesCheat", checkbox2[4]);*/
     }
     ImGui::EndChild();
 
@@ -137,15 +137,15 @@ inline void RenderPlayer() {
         // ImGui::Text("GameDifficulty -> %s", GAME_DIFFICULTY);
         
         /*if (ImGui::Button("Inventory")) {
-            ValkurSDK::Bindings::Player::GetInventoryItems();
+            KryptopzSDK::Bindings::Player::GetInventoryItems();
         }*/
         ImGui::SameLine();
         /*if (ImGui::Button("Java Debug")) {
-            ValkurSDK::Bindings::Player::JavaDebug();
+            KryptopzSDK::Bindings::Player::JavaDebug();
         }*/
 
         /*if(ImGui::Checkbox("Debug Mode", &SetDebug))
-            ValkurSDK::Bindings::Game::SetDebug(SetDebug);*/
+            KryptopzSDK::Bindings::Game::SetDebug(SetDebug);*/
             
         ImGui::BeginChild("##LevelUpCombo", ImVec2(180, 43), false, ImGuiWindowFlags_NoScrollbar);
             ImGui::SetNextItemWidth(60.0f);

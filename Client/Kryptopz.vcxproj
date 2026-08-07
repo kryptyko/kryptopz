@@ -116,8 +116,8 @@
     <ClCompile Include="src\hooks\backend\opengl\hook_opengl.cpp" />
     <ClCompile Include="src\hooks\hooks.cpp" />
     <ClCompile Include="src\menu\menu.cpp" />
-    <ClCompile Include="src\sdk\valkur_java.cpp" />
-    <ClCompile Include="src\sdk\valkur_sdk.cpp" />
+    <ClCompile Include="src\sdk\kryptopz_java.cpp" />
+    <ClCompile Include="src\sdk\kryptopz_sdk.cpp" />
     <ClCompile Include="src\sdk\esp_radar.cpp" />
     <ClCompile Include="src\utils\utils.cpp" />
   </ItemGroup>
@@ -168,8 +168,8 @@
     <ClInclude Include="src\hooks\hooks.hpp" />
     <ClInclude Include="src\menu\menu.hpp" />
     <ClInclude Include="src\sdk\globals.hpp" />
-    <ClInclude Include="src\sdk\valkur_java.hpp" />
-    <ClInclude Include="src\sdk\valkur_sdk.hpp" />
+    <ClInclude Include="src\sdk\kryptopz_java.hpp" />
+    <ClInclude Include="src\sdk\kryptopz_sdk.hpp" />
     <ClInclude Include="src\sdk\esp_radar.hpp" />
     <ClInclude Include="src\utils\utils.hpp" />
   </ItemGroup>

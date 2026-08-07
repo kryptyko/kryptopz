@@ -12,9 +12,9 @@ int main(int argc, char* argv[]) {
     std::wstring dll_path(path);
     size_t last_slash = dll_path.find_last_of(L"\\/");
 #ifdef _DEBUG
-    dll_path = dll_path.substr(0, last_slash + 1) + L"ValkurDebug.dll";
+    dll_path = dll_path.substr(0, last_slash + 1) + L"KryptopzDebug.dll";
 #else
-    dll_path = dll_path.substr(0, last_slash + 1) + L"ValkurRelease.dll";
+    dll_path = dll_path.substr(0, last_slash + 1) + L"KryptopzRelease.dll";
 #endif
     size_t last_dot = dll_path.find_last_of(L"\\.");
     

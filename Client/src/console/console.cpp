@@ -5,7 +5,7 @@ void Console::Alloc() {
 #ifndef DISABLE_LOGGING_CONSOLE
     AllocConsole();
 
-    SetConsoleTitleA("Valkur - Debug Console");
+    SetConsoleTitleA("Kryptopz - Debug Console");
     #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
 
     FILE *fDummy = NULL;

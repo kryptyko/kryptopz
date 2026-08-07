@@ -1,7 +1,7 @@
-# Valkur - Project Zomboid ESP/Radar (Memoria Técnica)
+# Kryptopz - Project Zomboid ESP/Radar (Memoria Técnica)
 
 ## Resumen del Proyecto
-Valkur es una DLL desarrollada en C++ diseñada para inyectarse en **Project Zomboid**. Su objetivo principal es extraer información del estado del juego en tiempo real utilizando **JNI (Java Native Interface)** y mostrar un overlay gráfico (ESP/Radar) usando **OpenGL** e **ImGui**.
+Kryptopz es una DLL desarrollada en C++ diseñada para inyectarse en **Project Zomboid**. Su objetivo principal es extraer información del estado del juego en tiempo real utilizando **JNI (Java Native Interface)** y mostrar un overlay gráfico (ESP/Radar) usando **OpenGL** e **ImGui**.
 
 ---
 

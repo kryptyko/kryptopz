@@ -5,7 +5,7 @@
 #include "../gui/byte.h"
 #include "../gui/fonts.hpp"
 #include "../gui/gui.hpp"
-#include "../sdk/valkur_sdk.hpp"
+#include "../sdk/kryptopz_sdk.hpp"
 
 #include "../sdk/esp_radar.hpp"
 
@@ -20,7 +20,7 @@ namespace Menu {
         ImGui_ImplWin32_Init(hwnd);
 
         ImGuiIO& io = ig::GetIO( );
-        io.IniFilename = io.LogFilename = "valkur_log";//nullptr;
+        io.IniFilename = io.LogFilename = "kryptopz_log";//nullptr;
 
         ImGui::StyleColorsDark();
 

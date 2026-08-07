@@ -1,5 +1,5 @@
 #include "esp_radar.hpp"
-#include "valkur_java.hpp"
+#include "kryptopz_java.hpp"
 #include "globals.hpp"
 #include "../dependencies/imgui/imgui.h"
 
@@ -675,8 +675,8 @@ namespace ESPRadar {
                                  ImGuiWindowFlags_NoFocusOnAppearing |
                                  ImGuiWindowFlags_NoNav;
 
-        if (ImGui::Begin("##ValkurHUDOverlay", nullptr, flags)) {
-            ImGui::TextColored(ImVec4(0.82f, 0.16f, 0.14f, 1.0f), "Valkur HUD");
+        if (ImGui::Begin("##KryptopzHUDOverlay", nullptr, flags)) {
+            ImGui::TextColored(ImVec4(0.82f, 0.16f, 0.14f, 1.0f), "Kryptopz HUD");
             ImGui::Separator();
 
             if (bShowLocalCoords) {

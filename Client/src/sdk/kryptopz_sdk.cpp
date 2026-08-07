@@ -1,8 +1,8 @@
 #pragma warning(disable: 4793)
-#include "valkur_sdk.hpp"
+#include "kryptopz_sdk.hpp"
 
 #include "globals.hpp"
-#include "valkur_java.hpp"
+#include "kryptopz_java.hpp"
 
 #include <vector>
 #include <jni.h>
@@ -11,10 +11,10 @@
 #include "../console/color.hpp"
 
 using namespace std;
-using namespace ValkurJava;
+using namespace KryptopzJava;
 bool reloaded = false;
 
-bool ValkurSDK::Bindings::JavaCheck()
+bool KryptopzSDK::Bindings::JavaCheck()
 {
     // JAVA Checks
     if ((pJVM == nullptr || pJNI == nullptr) || !Player::AttachJVM())
@@ -23,7 +23,7 @@ bool ValkurSDK::Bindings::JavaCheck()
 }
 
 
-bool ValkurSDK::Bindings::Player::AttachJVM()
+bool KryptopzSDK::Bindings::Player::AttachJVM()
 {
     if (!reloaded) {
         std::cout << dye::green("[+]") << " Reloading Java Hook.\n";
@@ -66,10 +66,10 @@ jobject GetLocalPlayerInstance(JNIEnv* env, jclass isoPlayerClass) {
 }
 
 // Call Boolean Method 
-void ValkurSDK::Bindings::Player::CallMethod(const char* MethodName, bool Value)
+void KryptopzSDK::Bindings::Player::CallMethod(const char* MethodName, bool Value)
 {
     try {
-        ValkurSDK::Bindings::JavaCheck();
+        KryptopzSDK::Bindings::JavaCheck();
         jclass PlayerClass = FindClass("IsoPlayer");
         if (PlayerClass == nullptr) {
             PlayerClass = pJNI->FindClass("zombie/characters/IsoPlayer");
@@ -96,10 +96,10 @@ void ValkurSDK::Bindings::Player::CallMethod(const char* MethodName, bool Value)
     }
 }
 
-void ValkurSDK::Bindings::Player::SetCheatDirect(const char* cheatTypeName, bool enable)
+void KryptopzSDK::Bindings::Player::SetCheatDirect(const char* cheatTypeName, bool enable)
 {
     try {
-        ValkurSDK::Bindings::JavaCheck();
+        KryptopzSDK::Bindings::JavaCheck();
         jclass isoPlayerClass = FindClass("IsoPlayer");
         if (isoPlayerClass == nullptr) {
             isoPlayerClass = pJNI->FindClass("zombie/characters/IsoPlayer");
@@ -190,14 +190,14 @@ void ValkurSDK::Bindings::Player::SetCheatDirect(const char* cheatTypeName, bool
     }
 }
 
-void ValkurSDK::Bindings::Player::SetUnlimitedCarry(bool Value)
+void KryptopzSDK::Bindings::Player::SetUnlimitedCarry(bool Value)
 {
     // 1. Direct EnumSet modification for Build 42 PlayerCheats
     SetCheatDirect("UNLIMITED_CARRY", Value);
 
     // 2. Direct maxWeightDelta & Inventory maxWeight
     try {
-        ValkurSDK::Bindings::JavaCheck();
+        KryptopzSDK::Bindings::JavaCheck();
         jclass PlayerClass = FindClass("IsoPlayer");
         if (PlayerClass == nullptr) {
             PlayerClass = pJNI->FindClass("zombie/characters/IsoPlayer");
@@ -252,9 +252,9 @@ void ValkurSDK::Bindings::Player::SetUnlimitedCarry(bool Value)
 }
 
 // Call String Method
-void ValkurSDK::Bindings::Player::CallMethod(const char* MethodName, const char * Value) {
+void KryptopzSDK::Bindings::Player::CallMethod(const char* MethodName, const char * Value) {
     try {
-        ValkurSDK::Bindings::JavaCheck();
+        KryptopzSDK::Bindings::JavaCheck();
         jclass PlayerClass = FindClass("IsoPlayer");
         if (PlayerClass == nullptr) {
             PlayerClass = pJNI->functions->FindClass(pJNI, "zombie/characters/IsoPlayer");
@@ -283,7 +283,7 @@ void ValkurSDK::Bindings::Player::CallMethod(const char* MethodName, const char 
     }
 }
 
-void ValkurSDK::Bindings::Player::Test() {
+void KryptopzSDK::Bindings::Player::Test() {
     JavaCheck();
     std::cout << dye::green("Test");
     jclass PlayerClass = FindClass("IsoPlayer");
@@ -294,7 +294,7 @@ void ValkurSDK::Bindings::Player::Test() {
     std::cout << std::format("[?] Player name -> {}\n", usernameCStr);
 }
 
-void ValkurSDK::Bindings::Player::JavaDebug() {
+void KryptopzSDK::Bindings::Player::JavaDebug() {
     JavaCheck();
 
     Game::UpdateGameState();
@@ -314,7 +314,7 @@ void ValkurSDK::Bindings::Player::JavaDebug() {
     std::cout << dye::light_blue("[?]") << std::format(" GameMode -> {}\n", GameMode);*/
 }
 
-/*void ValkurSDK::Bindings::Player::GetInventoryItems()
+/*void KryptopzSDK::Bindings::Player::GetInventoryItems()
 {
     JavaCheck();
     jmethodID GetInvItems = Methods.find("getItems")->second;
@@ -325,27 +325,27 @@ void ValkurSDK::Bindings::Player::JavaDebug() {
     
     jobject LocalPlayerInventory = Instances.find("LocalPlayerInventory")->second;
 
-    jobject ItemsList = ValkurJava::Call<jobject>(LocalPlayerInventory, GetInvItems);
-    jint itemsCount = ValkurJava::Call<jint>(ItemsList, Methods.find("sizeMethodId")->second);
+    jobject ItemsList = KryptopzJava::Call<jobject>(LocalPlayerInventory, GetInvItems);
+    jint itemsCount = KryptopzJava::Call<jint>(ItemsList, Methods.find("sizeMethodId")->second);
     std::cout << std::format("{} Items\n", itemsCount);
     
     jmethodID ItemID = Methods.find("ItemID")->second;
 
     for (jint i = 0; i < itemsCount; ++i)
     {
-        jobject itemObject = ValkurJava::Call<jobject>(ItemsList, Methods.find("getMethodId")->second);
-        jstring sItem = pJNI->Call(itemObject, ItemID);//static_cast<jstring>(ValkurJava::Call<jstring>(itemObject, ItemID));
+        jobject itemObject = KryptopzJava::Call<jobject>(ItemsList, Methods.find("getMethodId")->second);
+        jstring sItem = pJNI->Call(itemObject, ItemID);//static_cast<jstring>(KryptopzJava::Call<jstring>(itemObject, ItemID));
         const char* ItemNameCStr = ToString(sItem);
         std::cout << std::format("ItemFound -> {}\n", ItemNameCStr);
     }
 }*/
-void ValkurSDK::Bindings::Player::GiveItem(const char* ItemID, const int Amount)
+void KryptopzSDK::Bindings::Player::GiveItem(const char* ItemID, const int Amount)
 {
     const jstring itemNameJString = pJNI->NewStringUTF(ItemID);
     //pJNI->CallBooleanMethod(JavaGlobals::instances.g_inventoryInstance, JavaGlobals::methods.addItemMethodId, itemNameJString, Amount);
     pJNI->DeleteLocalRef(itemNameJString);
 }
-vector<int> ValkurSDK::Bindings::Player::GetCoords(jobject Player) {
+vector<int> KryptopzSDK::Bindings::Player::GetCoords(jobject Player) {
     vector<int> Location;
     
     jclass LocationClass = pJNI->FindClass("zombie/characters/IsoGameCharacter$Location");
@@ -384,7 +384,7 @@ public:
 };*/
 
     // Project Zomboid -> zombie/gameStates/MainScreenState.java
-    void ValkurSDK::Bindings::Game::UpdateGameState() {
+    void KryptopzSDK::Bindings::Game::UpdateGameState() {
         JavaCheck();
         const jobject MainScreenInstance = pJNI->GetStaticObjectField(FindClass("MainScreenState"), FindField("MainScreen"));
         const jobject InGameInstance = pJNI->GetStaticObjectField(FindClass("IngameState"), FindField("Ingame"));
@@ -423,7 +423,7 @@ public:
         } return "";
     }*/
     // Project Zomboid -> zombie/core/Core.java -> bDebug
-    void ValkurSDK::Bindings::Game::SetDebug(bool bDebug) {
+    void KryptopzSDK::Bindings::Game::SetDebug(bool bDebug) {
         pJNI->SetStaticBooleanField(FindClass("Core"), FindField("bDebug"), bDebug);
     }
     // Project Zomboid -> zombie/scripting/ScriptManager.java -> getAllItems()

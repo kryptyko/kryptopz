@@ -12,11 +12,11 @@ inline void RenderConfig() {
     ImGui::SetCursorPos({ 25, 92 });
     ImGui::BeginGroup(); {
         //ImGui::Checkbox("Show Debug Window", &DebugWindow);
-        ImGui::Checkbox("Scroll through Valkur", &GLOBAL_SCROLLING);
-        ImGui::Checkbox("Click through Valkur", &GLOBAL_CLICKS);
+        ImGui::Checkbox("Scroll through Kryptopz", &GLOBAL_SCROLLING);
+        ImGui::Checkbox("Click through Kryptopz", &GLOBAL_CLICKS);
 
         if (ImGui::Button("Reload Java Hook"))
-            ValkurJava::Reload();
+            KryptopzJava::Reload();
     }
     ImGui::EndGroup();
 

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #pragma warning(disable: 4793)
 #include "../console/color.hpp"
 
@@ -12,7 +12,7 @@
 
 using jniGetCreatedJavaVMs_t = jint(*)(JavaVM** vmBuf, jsize bufLen, jsize* nVMs);
 
-namespace ValkurJava
+namespace KryptopzJava
 {
     using namespace std;
     

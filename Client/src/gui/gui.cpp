@@ -1,6 +1,6 @@
 #include "gui.hpp"
 
-#include "../../src/sdk/valkur_sdk.hpp"
+#include "../../src/sdk/kryptopz_sdk.hpp"
 #include "windows/gui_includes.hpp"
 
 #include "windows/player.hpp"
@@ -31,7 +31,7 @@ namespace GUI {
 
         ImGui::SetNextWindowSize({ 570, 340 });
         ImGui::SetNextWindowBgAlpha(0.95f);
-        ImGui::Begin("Valkur", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar);
+        ImGui::Begin("Kryptopz", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar);
         {
             auto draw = ImGui::GetWindowDrawList();
             auto pos = ImGui::GetWindowPos();
@@ -40,7 +40,7 @@ namespace GUI {
             draw->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + 51), ImColor(24, 24, 24), 9.0f, ImDrawFlags_RoundCornersTop);
             draw->AddRectFilledMultiColorRounded(pos, ImVec2(pos.x + 55, pos.y + 51), ImColor(1.0f, 1.0f, 1.0f, 0.00f), ImColor(1.0f, 1.0f, 1.0f, 0.05f), ImColor(1.0f, 1.0f, 1.0f, 0.00f), ImColor(1.0f, 1.0f, 1.0f, 0.00f), ImColor(1.0f, 1.0f, 1.0f, 0.05f), 9.0f, ImDrawFlags_RoundCornersTopLeft);
 
-            draw->AddText(Fonts::semibold, 18.0f, ImVec2(pos.x + 25, pos.y + 13), ImColor(209, 41, 36), "Valkur");
+            draw->AddText(Fonts::semibold, 18.0f, ImVec2(pos.x + 25, pos.y + 13), ImColor(209, 41, 36), "Kryptopz");
             draw->AddText(Fonts::semibold, 13.0f, ImVec2(pos.x + 25, pos.y + 28), ImColor(161, 40, 40), "v0.2.0b");
 
             ImGui::SetCursorPos({ 125, 19 });

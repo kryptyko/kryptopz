@@ -5,14 +5,14 @@
 #include <Windows.h>
 #include <vector>
 #include <jni.h>
-#include "valkur_java.hpp"
+#include "kryptopz_java.hpp"
 #include "../gui/gui.hpp"
 #include "../console/color.hpp"
 
-namespace ValkurSDK
+namespace KryptopzSDK
 {
     using namespace std;
-    using namespace ValkurJava;
+    using namespace KryptopzJava;
 
     namespace Bindings
     {

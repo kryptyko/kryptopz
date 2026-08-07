@@ -7,7 +7,7 @@
 #include "utils/utils.hpp"
 
 #include "dependencies/minhook/MinHook.h"
-#include "sdk/valkur_java.hpp"
+#include "sdk/kryptopz_java.hpp"
 
 DWORD WINAPI OnProcessAttach(LPVOID lpParam);
 DWORD WINAPI OnProcessDetach(LPVOID lpParam);
@@ -40,14 +40,14 @@ DWORD WINAPI OnProcessAttach(LPVOID lpParam) {
 
     MH_Initialize();
     H::Init();
-    ValkurJava::Initialize();
+    KryptopzJava::Initialize();
     return 0;
 }
 
 DWORD WINAPI OnProcessDetach(LPVOID lpParam) {
     H::Free();
     MH_Uninitialize();
-    ValkurJava::Destroy();
+    KryptopzJava::Destroy();
     Console::Free();
     return 0;
 }

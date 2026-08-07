@@ -1,4 +1,4 @@
-#include "valkur_java.hpp"
+#include "kryptopz_java.hpp"
 
 #pragma warning(disable: 4793)
 #include "../console/color.hpp"
@@ -13,7 +13,7 @@
 JNIEnv* pJNI;
 JavaVM* pJVM;
 
-bool ValkurJava::HookJVM()
+bool KryptopzJava::HookJVM()
 {
     const HMODULE jvmHandle = GetModuleHandleW(L"jvm.dll");
     if (jvmHandle == nullptr) {
@@ -30,7 +30,7 @@ bool ValkurJava::HookJVM()
     jniGetCreatedJavaVMs(&pJVM, 1, nullptr);
     return true;
 }
-void ValkurJava::Unhook()
+void KryptopzJava::Unhook()
 {
     if (pJVM != nullptr) {
         pJVM->DetachCurrentThread();
@@ -38,7 +38,7 @@ void ValkurJava::Unhook()
         pJNI = nullptr;
     }
 }
-bool ValkurJava::Clean()
+bool KryptopzJava::Clean()
 {
     if (pJNI != nullptr) {
         Classes.clear();
@@ -48,7 +48,7 @@ bool ValkurJava::Clean()
     }
     return false;
 }
-bool ValkurJava::InitClass(const string& Path, const string& Name)
+bool KryptopzJava::InitClass(const string& Path, const string& Name)
 {
     if (pJVM == nullptr || pJNI == nullptr)
         return false;
@@ -64,7 +64,7 @@ bool ValkurJava::InitClass(const string& Path, const string& Name)
     return true;
 }
 
-jclass ValkurJava::FindClass(const std::string& key) {
+jclass KryptopzJava::FindClass(const std::string& key) {
     jclass result = nullptr;
     _Tree<_Tmap_traits<string, _jclass*, less<string>, allocator<pair<const string, _jclass*>>, false>>::iterator it = Classes.find(key);
     if (it != Classes.end()) {
@@ -73,7 +73,7 @@ jclass ValkurJava::FindClass(const std::string& key) {
     return result;
 }
 
-jmethodID ValkurJava::FindMethod(const std::string& key) {
+jmethodID KryptopzJava::FindMethod(const std::string& key) {
     jmethodID result = nullptr;
     _Tree<_Tmap_traits<string, _jmethodID*, less<string>, allocator<pair<const string, _jmethodID*>>, false>>::iterator it = Methods.find(key);
     if (it != Methods.end())
@@ -81,21 +81,21 @@ jmethodID ValkurJava::FindMethod(const std::string& key) {
     return result;
 }
 
-jfieldID ValkurJava::FindField(const std::string& key) {
+jfieldID KryptopzJava::FindField(const std::string& key) {
     jfieldID result = nullptr;
     _Tree<_Tmap_traits<string, _jfieldID*, less<string>, allocator<pair<const string, _jfieldID*>>, false>>::iterator it = Fields.find(key);
     if (it != Fields.end())
         result = it->second;
     return result;
 }
-jobject ValkurJava::FindInstance(const std::string& key) {
+jobject KryptopzJava::FindInstance(const std::string& key) {
     jobject result = nullptr;
     _Tree<_Tmap_traits<string, _jobject*, less<string>, allocator<pair<const string, _jobject*>>, false>>::iterator it = Instances.find(key);
     if (it != Instances.end())
         result = it->second;
     return result;
 }
-bool ValkurJava::InitMethod(jclass Class, const string& MethodName, const string& MethodSig, bool isStatic, const string& Alias)
+bool KryptopzJava::InitMethod(jclass Class, const string& MethodName, const string& MethodSig, bool isStatic, const string& Alias)
 {
     if (pJVM == nullptr || pJNI == nullptr)
         return false;
@@ -118,7 +118,7 @@ bool ValkurJava::InitMethod(jclass Class, const string& MethodName, const string
     }
     return true;
 }
-bool ValkurJava::InitFieldID(jclass Class, const string& FieldName, const string& Type, bool isStatic, const string& Alias) {
+bool KryptopzJava::InitFieldID(jclass Class, const string& FieldName, const string& Type, bool isStatic, const string& Alias) {
     if (pJVM == nullptr || pJNI == nullptr)
         return false;
     jfieldID FieldID;
@@ -141,7 +141,7 @@ bool ValkurJava::InitFieldID(jclass Class, const string& FieldName, const string
     return true;
 }
 
-void ValkurJava::InitInstances() {
+void KryptopzJava::InitInstances() {
     if (pJNI == nullptr) return;
     jclass PlayerClass = FindClass("IsoPlayer");
     if (PlayerClass != nullptr) {
@@ -158,12 +158,12 @@ void ValkurJava::InitInstances() {
     }
 }
 
-bool ValkurJava::Initialize()
+bool KryptopzJava::Initialize()
 {
     Clean();
     
     std::cout << std::format("--------------------------------------\n");
-    std::cout << dye::light_red_on_white(" ValkurSDK ") << " Version " << dye::light_blue(SDK_VERSION) << "\n";
+    std::cout << dye::light_red_on_white(" KryptopzSDK ") << " Version " << dye::light_blue(SDK_VERSION) << "\n";
     std::cout << "Game Version " << dye::light_blue(GAME_VERSION) << "\n";
     // Hook JVM
     if (!HookJVM())
@@ -172,12 +172,12 @@ bool ValkurJava::Initialize()
     // Attach JNI
     if (pJVM != nullptr) {
         if(pJVM->AttachCurrentThread(reinterpret_cast<void**>(&pJNI), nullptr) != JNI_OK) {
-            std::cout << dye::light_red("[-]") << " Valkur Hook " << dye::light_red("FAILED") <<"\n";
+            std::cout << dye::light_red("[-]") << " Kryptopz Hook " << dye::light_red("FAILED") <<"\n";
             return false;
         }
     }
 
-    std::cout << dye::green("[+]") << " Valkur Hook " << dye::green("OK") << "\n"; 
+    std::cout << dye::green("[+]") << " Kryptopz Hook " << dye::green("OK") << "\n"; 
     std::cout << std::format("--------------------------------------\n");
 
     // Java Utils
@@ -240,12 +240,12 @@ bool ValkurJava::Initialize()
     return true;
 }
 
-void ValkurJava::Destroy()
+void KryptopzJava::Destroy()
 {
     if (Clean())
         Unhook();
 }
-void ValkurJava::Reload()
+void KryptopzJava::Reload()
 {
     if (Clean())
         Unhook();
