@@ -17,6 +17,7 @@ struct TargetEntity {
     bool isItem = false;
     float distance = 0.0f;
     std::string name;
+    std::string equippedWeapon; // Empty if none
     std::string category;
 };
 
@@ -58,8 +59,13 @@ namespace ESPRadar {
     inline bool bEnableItems = true;
     inline bool bESPShowBoxes = true;
     
+    // Player Hacks
+    inline bool bUnlimitedCarry = false;
+
     // Item Filters
-    inline bool bFilterWeapons = true;
+    inline bool bFilterMelee = true;
+    inline bool bFilterFirearms = true;
+    inline bool bFilterAmmo = true;
     inline bool bFilterFood = true;
     inline bool bFilterMedical = true;
     inline bool bFilterLiterature = true;
@@ -67,7 +73,9 @@ namespace ESPRadar {
     inline bool bFilterOther = true;
 
     inline bool IsCategoryEnabled(const std::string& cat) {
-        if (cat == "Weapon") return bFilterWeapons;
+        if (cat == "Melee") return bFilterMelee;
+        if (cat == "Firearm") return bFilterFirearms;
+        if (cat == "Ammo") return bFilterAmmo;
         if (cat == "Food") return bFilterFood;
         if (cat == "FirstAid") return bFilterMedical;
         if (cat == "Literature") return bFilterLiterature;

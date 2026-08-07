@@ -47,13 +47,8 @@ inline void RenderPlayer() {
                 KryptopzSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
                 KryptopzSDK::Bindings::Player::SetCheatDirect("UNLIMITED_ENDURANCE", checkbox[4]);
             }
-            if (ImGui::Checkbox("Unlimited Carry", &checkbox[3])) {
-                KryptopzSDK::Bindings::Player::SetUnlimitedCarry(checkbox[3]);
-            }
-
-            // Continuous override if enabled
-            if (checkbox[3]) {
-                KryptopzSDK::Bindings::Player::SetUnlimitedCarry(true);
+            if (ImGui::Checkbox("Unlimited Carry", &ESPRadar::bUnlimitedCarry)) {
+                // Now handled in esp_radar.cpp Update loop
             }
             if (ImGui::Checkbox("No Clip", &checkbox[2])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
@@ -62,6 +57,10 @@ inline void RenderPlayer() {
             if (ImGui::Checkbox("Instant Actions", &checkbox[6])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setTimedActionInstantCheat", checkbox[6]);
                 KryptopzSDK::Bindings::Player::SetCheatDirect("TIMED_ACTION_INSTANT", checkbox[6]);
+            }
+            if (ImGui::Checkbox("Zombies Ignore Me", &checkbox[7])) {
+                KryptopzSDK::Bindings::Player::CallMethod("setZombiesDontAttack", checkbox[7]);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("ZOMBIES_DONT_ATTACK", checkbox[7]);
             }
             if (ImGui::Button("Admin"))
                 KryptopzSDK::Bindings::Player::CallMethod("setRole", "admin");
@@ -75,18 +74,6 @@ inline void RenderPlayer() {
             ImGui::Checkbox("Show Nearby Zombies", &ESPRadar::bShowNearbyZombiesList);
             ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
             ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
-            ImGui::Checkbox("Item ESP", &ESPRadar::bEnableItems);
-            if (ESPRadar::bEnableItems) {
-                ImGui::Indent();
-                ImGui::Checkbox("Weapons", &ESPRadar::bFilterWeapons);
-                ImGui::SameLine(); ImGui::Checkbox("Food", &ESPRadar::bFilterFood);
-                ImGui::SameLine(); ImGui::Checkbox("Medical", &ESPRadar::bFilterMedical);
-                
-                ImGui::Checkbox("Literature", &ESPRadar::bFilterLiterature);
-                ImGui::SameLine(); ImGui::Checkbox("Clothing", &ESPRadar::bFilterClothing);
-                ImGui::SameLine(); ImGui::Checkbox("Other", &ESPRadar::bFilterOther);
-                ImGui::Unindent();
-            }
             ImGui::Checkbox("Zombie ESP", &ESPRadar::bEnableZombieESP);
             ImGui::Checkbox("Player ESP", &ESPRadar::bEnablePlayerESP);
             ImGui::Checkbox("ESP Boxes", &ESPRadar::bESPShowBoxes);

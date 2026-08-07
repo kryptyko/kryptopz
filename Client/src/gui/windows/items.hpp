@@ -1,80 +1,29 @@
 #pragma once
 #include "../../dependencies/imgui/imgui.h"
-
-#include "items/ammo.hpp"
-#include "items/health.hpp"
-#include "items/weapons.hpp"
-#include "items/books.hpp"
-#include "items/tools.hpp"
-#include "items/clothes.hpp"
-#include "items/food.hpp"
-#include "items/misc.hpp"
-
-enum Itemheads {
-    Weapons,
-    Health,
-    Ammo,
-    Food,
-    Books,
-    Tools,
-    Misc,
-    Clothes,
-    ModsItem,
-};
+#include "../../sdk/esp_radar.hpp"
 
 inline void RenderItems() {
     auto draw = ImGui::GetWindowDrawList();
     auto pos = ImGui::GetWindowPos();
     auto size = ImGui::GetWindowSize();
-    static Itemheads ItemHeadSelected = Itemheads::Weapons;
 
-    draw->AddRectFilled(ImVec2(pos.x, pos.y + 50), ImVec2(pos.x + size.x, pos.y + 85), ImColor(24, 24, 24));
-
-    ImGui::SetCursorPos({ 25, 58 });
-        if (elements::tab("Weapons", ItemHeadSelected == Itemheads::Weapons)) ItemHeadSelected = Itemheads::Weapons;
-        ImGui::SameLine();
-        if (elements::tab("Health", ItemHeadSelected == Itemheads::Health)) ItemHeadSelected = Itemheads::Health;
-        ImGui::SameLine();
-        if (elements::tab("Food", ItemHeadSelected == Itemheads::Food)) ItemHeadSelected = Itemheads::Food;
-        ImGui::SameLine();
-        if (elements::tab("Ammo", ItemHeadSelected == Itemheads::Ammo)) ItemHeadSelected = Itemheads::Ammo;
-        /*ImGui::SameLine();
-        if (elements::tab("Clothes", ItemHeadSelected == Itemheads::Clothes)) ItemHeadSelected = Itemheads::Clothes;*/
-        ImGui::SameLine();
-        if (elements::tab("Books", ItemHeadSelected == Itemheads::Books)) ItemHeadSelected = Itemheads::Books;
-        /*ImGui::SameLine();
-        if (elements::tab("Tools", ItemHeadSelected == Itemheads::Tools)) ItemHeadSelected = Itemheads::Tools;*/
-        ImGui::SameLine();
-        if (elements::tab("Misc", ItemHeadSelected == Itemheads::Misc)) ItemHeadSelected = Itemheads::Misc;
-
-        /*ImGui::SameLine();
-        if (elements::tab("Mod Items", ItemHeadSelected == Itemheads::ModsItem)) ItemHeadSelected = Itemheads::ModsItem;*/
-
-    switch (ItemHeadSelected) {
-        case Itemheads::Weapons:
-            RenderWeaponItems();
-            break;
-        case Itemheads::Health:
-            RenderMedicalItems();
-            break;
-        case Itemheads::Food:
-            RenderFoodItems();
-            break;
-        case Itemheads::Clothes:
-            RenderClothesItems();
-            break;
-        case Itemheads::Books:
-            RenderBookItems();
-            break;
-        case Itemheads::Tools:
-            RenderToolsItems();
-            break;
-        case Itemheads::Ammo:
-            RenderAmmoItems();
-            break;
-        case Itemheads::Misc:
-            RenderMiscItems();
-            break;
-        default: ;
+    // Draw Item ESP Settings in the Items tab
+    ImGui::SetCursorPos({ 25, 65 });
+    ImGui::BeginGroup();
+    ImGui::Text("Item ESP Settings");
+    ImGui::Checkbox("Enable Item ESP", &ESPRadar::bEnableItems);
+    if (ESPRadar::bEnableItems) {
+        ImGui::Indent();
+        ImGui::Checkbox("Melee Weapons", &ESPRadar::bFilterMelee);
+        ImGui::Checkbox("Firearms", &ESPRadar::bFilterFirearms);
+        ImGui::Checkbox("Ammo", &ESPRadar::bFilterAmmo);
+        ImGui::Checkbox("Food", &ESPRadar::bFilterFood);
+        ImGui::Checkbox("Medical", &ESPRadar::bFilterMedical);
+        
+        ImGui::Checkbox("Literature", &ESPRadar::bFilterLiterature);
+        ImGui::Checkbox("Clothing", &ESPRadar::bFilterClothing);
+        ImGui::Checkbox("Other", &ESPRadar::bFilterOther);
+        ImGui::Unindent();
     }
+    ImGui::EndGroup();
 }

@@ -207,10 +207,25 @@ bool KryptopzJava::Initialize()
     
     // Init Classes Methods
     if(!InitMethod(FindClass("ItemContainer"), "getItems", "()Ljava/util/ArrayList;")) return false;
+    if(!InitMethod(FindClass("ItemContainer"), "setCapacity", "(I)V")) return false;
+
     if(!InitMethod(FindClass("InventoryItem"), "getFullType", "()Ljava/lang/String;", false, "ItemID")) return false;
+    if(!InitMethod(FindClass("InventoryItem"), "getName", "()Ljava/lang/String;")) return false;
+    if(!InitMethod(FindClass("InventoryItem"), "getDisplayCategory", "()Ljava/lang/String;")) return false;
+    
     if(!InitMethod(FindClass("IsoPlayer"), "isNearVehicle", "()Ljava/lang/Boolean;", false, "ItemID")) return false;
+    if(!InitMethod(FindClass("IsoPlayer"), "getPrimaryHandItem", "()Lzombie/inventory/InventoryItem;")) return false;
+    if(!InitMethod(FindClass("IsoPlayer"), "setMaxWeight", "(I)V")) return false;
+    if(!InitMethod(FindClass("IsoPlayer"), "getInventory", "()Lzombie/inventory/ItemContainer;")) return false;
+
+    jclass handWeaponClass = FindClass("zombie/inventory/types/HandWeapon");
+    if (handWeaponClass != nullptr) {
+        InitMethod(handWeaponClass, "isRanged", "()Z");
+        pJNI->DeleteLocalRef(handWeaponClass);
+    }
     
     if(!InitMethod(FindClass("Core"), "getInstance", "()Lzombie/core/Core;", true, "GetCoreInstance")) return false;
+    if(!InitMethod(FindClass("Core"), "getZoom", "(I)F", false, "getZoom")) return false;
     if(!InitMethod(FindClass("IsoPlayer"), "getInventory", "()Lzombie/inventory/ItemContainer;")) return false;
 
     // Init Fields

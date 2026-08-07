@@ -5,7 +5,7 @@
 
 #include "windows/player.hpp"
 #include "windows/about.hpp"
-//#include "windows/items.hpp"
+#include "windows/items.hpp"
 //#include "windows/online.hpp"
 #include "windows/config.hpp"
 #include "windows/debug.hpp"
@@ -61,17 +61,17 @@ namespace GUI {
                 case heads::Player:
                     RenderPlayer();
                     break;
-                /*case heads::Items:
-                    //RenderItems();
+                case heads::Items:
+                    RenderItems();
                     break;
-                case heads::Online:
+                /*case heads::Online:
                     //RenderOnline();
-                    break;
+                    break;*/
                 case heads::AvailableMods:
                     break;
                 case heads::Config:
                     //RenderConfig();
-                    break;*/
+                    break;
                 case heads::About:
                     RenderAbout();
                     break;

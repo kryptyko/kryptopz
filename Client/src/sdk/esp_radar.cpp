@@ -136,6 +136,50 @@ namespace ESPRadar {
 
         g_JNIDebug.playerInstanceValid = true;
 
+        if (bUnlimitedCarry) {
+            jmethodID setMaxWeightMethod = env->GetMethodID(isoPlayerClass, "setMaxWeight", "(I)V");
+            if (setMaxWeightMethod != nullptr) {
+                env->CallVoidMethod(localPlayerObj, setMaxWeightMethod, 999999);
+                checkException("CallVoidMethod setMaxWeight");
+            }
+            jmethodID getInventoryMethod = env->GetMethodID(isoPlayerClass, "getInventory", "()Lzombie/inventory/ItemContainer;");
+            if (getInventoryMethod != nullptr) {
+                jobject playerInvObj = env->CallObjectMethod(localPlayerObj, getInventoryMethod);
+                if (playerInvObj != nullptr) {
+                    jclass itemContainerClass = env->GetObjectClass(playerInvObj);
+                    if (itemContainerClass != nullptr) {
+                        jmethodID setCapacityMethod = env->GetMethodID(itemContainerClass, "setCapacity", "(I)V");
+                        if (setCapacityMethod != nullptr) {
+                            env->CallVoidMethod(playerInvObj, setCapacityMethod, 999999);
+                        }
+                        env->DeleteLocalRef(itemContainerClass);
+                    }
+                    env->DeleteLocalRef(playerInvObj);
+                }
+            }
+            checkException("Unlimited Carry execution");
+        }
+
+        // Fetch current game zoom level
+        jclass coreClass = FindClassSafe(env, "zombie/core/Core");
+        if (coreClass != nullptr) {
+            jmethodID getCoreInstanceMethod = env->GetStaticMethodID(coreClass, "getInstance", "()Lzombie/core/Core;");
+            if (!checkException("GetStaticMethodID Core.getInstance") && getCoreInstanceMethod != nullptr) {
+                jobject coreInstance = env->CallStaticObjectMethod(coreClass, getCoreInstanceMethod);
+                if (!checkException("CallStaticObjectMethod Core.getInstance") && coreInstance != nullptr) {
+                    jmethodID getZoomMethod = env->GetMethodID(coreClass, "getZoom", "(I)F");
+                    if (!checkException("GetMethodID Core.getZoom") && getZoomMethod != nullptr) {
+                        float zoom = env->CallFloatMethod(coreInstance, getZoomMethod, 0); // 0 = local player index
+                        if (!checkException("CallFloatMethod Core.getZoom") && zoom > 0.1f && zoom < 5.0f) {
+                            fZoomFactor = zoom;
+                        }
+                    }
+                    env->DeleteLocalRef(coreInstance);
+                }
+            }
+            env->DeleteLocalRef(coreClass);
+        }
+
         jmethodID getXMethod = env->GetMethodID(isoPlayerClass, "getX", "()F");
         jmethodID getYMethod = env->GetMethodID(isoPlayerClass, "getY", "()F");
         jmethodID getZMethod = env->GetMethodID(isoPlayerClass, "getZ", "()F");
@@ -466,6 +510,32 @@ namespace ESPRadar {
                                                             }
                                                         }
 
+                                                        std::string equippedWeapon = "";
+                                                        jmethodID getPrimaryHandMethod = env->GetMethodID(isoPlayerClass, "getPrimaryHandItem", "()Lzombie/inventory/InventoryItem;");
+                                                        if (getPrimaryHandMethod != nullptr) {
+                                                            jobject itemObj = env->CallObjectMethod(pObj, getPrimaryHandMethod);
+                                                            if (itemObj != nullptr) {
+                                                                jclass itemClass = env->GetObjectClass(itemObj);
+                                                                if (itemClass != nullptr) {
+                                                                    jmethodID getNameMethod = env->GetMethodID(itemClass, "getName", "()Ljava/lang/String;");
+                                                                    if (getNameMethod != nullptr) {
+                                                                        jstring wNameStr = (jstring)env->CallObjectMethod(itemObj, getNameMethod);
+                                                                        if (wNameStr != nullptr) {
+                                                                            const char* wNameCStr = env->GetStringUTFChars(wNameStr, nullptr);
+                                                                            if (wNameCStr != nullptr) {
+                                                                                equippedWeapon = wNameCStr;
+                                                                                env->ReleaseStringUTFChars(wNameStr, wNameCStr);
+                                                                            }
+                                                                            env->DeleteLocalRef(wNameStr);
+                                                                        }
+                                                                    }
+                                                                    env->DeleteLocalRef(itemClass);
+                                                                }
+                                                                env->DeleteLocalRef(itemObj);
+                                                            }
+                                                        }
+                                                        checkException("GetMethodID getPrimaryHandItem");
+
                                                         float dx = plx - px;
                                                         float dy = ply - py;
                                                         float dist = std::sqrt(dx * dx + dy * dy);
@@ -480,6 +550,7 @@ namespace ESPRadar {
                                                             ent.isDead = false;
                                                             ent.distance = dist;
                                                             ent.name = playerName;
+                                                            ent.equippedWeapon = equippedWeapon;
                                                             newEntities.push_back(ent);
                                                         }
                                                         env->DeleteLocalRef(pObj);
@@ -540,6 +611,10 @@ namespace ESPRadar {
                                 jclass invItemClass = FindClassSafe(env, "zombie/inventory/InventoryItem");
                                 jmethodID invGetName = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getName", "()Ljava/lang/String;") : nullptr;
                                 jmethodID invGetCategory = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getCategory", "()Ljava/lang/String;") : nullptr;
+                                jmethodID invGetDisplayCategory = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getDisplayCategory", "()Ljava/lang/String;") : nullptr;
+                                
+                                jclass handWeaponClass = FindClassSafe(env, "zombie/inventory/types/HandWeapon");
+                                jmethodID hwIsRanged = (handWeaponClass != nullptr) ? env->GetMethodID(handWeaponClass, "isRanged", "()Z") : nullptr;
 
                                 cachedContainerItems.clear();
 
@@ -596,6 +671,25 @@ namespace ESPRadar {
                                                                                     env->ReleaseStringUTFChars(catStr, cCat);
                                                                                 }
                                                                                 env->DeleteLocalRef(catStr);
+                                                                            }
+                                                                        }
+                                                                        if (invGetDisplayCategory != nullptr) {
+                                                                            jstring dCatStr = (jstring)env->CallObjectMethod(invItemObj, invGetDisplayCategory);
+                                                                            if (dCatStr != nullptr) {
+                                                                                const char* cDCat = env->GetStringUTFChars(dCatStr, nullptr);
+                                                                                if (cDCat) {
+                                                                                    if (std::string(cDCat) == "Ammo") ent.category = "Ammo";
+                                                                                    env->ReleaseStringUTFChars(dCatStr, cDCat);
+                                                                                }
+                                                                                env->DeleteLocalRef(dCatStr);
+                                                                            }
+                                                                        }
+                                                                        if (ent.category == "Weapon" && handWeaponClass != nullptr && env->IsInstanceOf(invItemObj, handWeaponClass)) {
+                                                                            if (hwIsRanged != nullptr) {
+                                                                                jboolean isRanged = env->CallBooleanMethod(invItemObj, hwIsRanged);
+                                                                                ent.category = isRanged ? "Firearm" : "Melee";
+                                                                            } else {
+                                                                                ent.category = "Melee";
                                                                             }
                                                                         }
                                                                         env->DeleteLocalRef(invItemObj);
@@ -657,6 +751,25 @@ namespace ESPRadar {
                                                                                                 env->DeleteLocalRef(catStr);
                                                                                             }
                                                                                         }
+                                                                                        if (invGetDisplayCategory != nullptr) {
+                                                                                            jstring dCatStr = (jstring)env->CallObjectMethod(invItemObj, invGetDisplayCategory);
+                                                                                            if (dCatStr != nullptr) {
+                                                                                                const char* cDCat = env->GetStringUTFChars(dCatStr, nullptr);
+                                                                                                if (cDCat) {
+                                                                                                    if (std::string(cDCat) == "Ammo") cData.category = "Ammo";
+                                                                                                    env->ReleaseStringUTFChars(dCatStr, cDCat);
+                                                                                                }
+                                                                                                env->DeleteLocalRef(dCatStr);
+                                                                                            }
+                                                                                        }
+                                                                                        if (cData.category == "Weapon" && handWeaponClass != nullptr && env->IsInstanceOf(invItemObj, handWeaponClass)) {
+                                                                                            if (hwIsRanged != nullptr) {
+                                                                                                jboolean isRanged = env->CallBooleanMethod(invItemObj, hwIsRanged);
+                                                                                                cData.category = isRanged ? "Firearm" : "Melee";
+                                                                                            } else {
+                                                                                                cData.category = "Melee";
+                                                                                            }
+                                                                                        }
                                                                                     }
                                                                                     if (cData.category.empty() || IsCategoryEnabled(cData.category)) {
                                                                                         cachedContainerItems.push_back(cData);
@@ -682,6 +795,7 @@ namespace ESPRadar {
                                     }
                                 }
                                 if (invItemClass) env->DeleteLocalRef(invItemClass);
+                                if (handWeaponClass) env->DeleteLocalRef(handWeaponClass);
                                 if (isoItemClass) env->DeleteLocalRef(isoItemClass);
                                 if (arrayListClass) env->DeleteLocalRef(arrayListClass);
                                 if (gridSquareClass) env->DeleteLocalRef(gridSquareClass);
@@ -802,6 +916,13 @@ namespace ESPRadar {
                 float dotSize = ent.isItem ? 2.0f : 3.5f;
 
                 draw->AddCircleFilled(dotPos, dotSize, dotColor);
+                if (ent.isPlayer) {
+                    std::string drawText = ent.name;
+                    if (!ent.equippedWeapon.empty()) {
+                        drawText += " [" + ent.equippedWeapon + "]";
+                    }
+                    draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(200, 230, 255, 255), drawText.c_str());
+                }
             }
         }
 
@@ -815,7 +936,7 @@ namespace ESPRadar {
     }
 
     void RenderESP() {
-        if (!bEnableZombieESP && !bEnablePlayerESP)
+        if (!bEnableZombieESP && !bEnablePlayerESP && !bEnableItems)
             return;
 
         ImDrawList* draw = ImGui::GetBackgroundDrawList();
@@ -823,11 +944,13 @@ namespace ESPRadar {
         ImVec2 screenCenter = ImVec2(screenSize.x * 0.5f, screenSize.y * 0.5f);
 
         std::vector<TargetEntity> entitiesCopy;
+        std::vector<ContainerItemData> containerItemsCopy;
         PlayerPos localPosCopy;
         {
             std::lock_guard<std::mutex> lock(g_DataMutex);
             entitiesCopy = g_Entities;
             localPosCopy = g_LocalPlayerPos;
+            containerItemsCopy = g_ContainerItems;
         }
 
         if (!localPosCopy.valid)
@@ -866,9 +989,49 @@ namespace ESPRadar {
             }
 
             if (bESPShowDistance) {
-                char distText[64];
-                snprintf(distText, sizeof(distText), "%s [%.1fm]", ent.name.c_str(), ent.distance);
+                char distText[128];
+                if (ent.isPlayer && !ent.equippedWeapon.empty()) {
+                    snprintf(distText, sizeof(distText), "%s [%s] [%.1fm]", ent.name.c_str(), ent.equippedWeapon.c_str(), ent.distance);
+                } else {
+                    snprintf(distText, sizeof(distText), "%s [%.1fm]", ent.name.c_str(), ent.distance);
+                }
                 draw->AddText(ImVec2(boxMin.x, boxMax.y + 2.0f), ImColor(255, 255, 255, 230), distText);
+            }
+        }
+
+        if (bEnableItems) {
+            for (const auto& cItem : containerItemsCopy) {
+                float dx = cItem.x - localPosCopy.x;
+                float dy = cItem.y - localPosCopy.y;
+                float dz = cItem.z - localPosCopy.z;
+
+                float screenDx = (dx - dy) * 32.0f * fZoomFactor;
+                float screenDy = (dx + dy) * 16.0f * fZoomFactor - (dz * 32.0f * fZoomFactor);
+
+                ImVec2 entScreenPos = ImVec2(screenCenter.x + screenDx, screenCenter.y + screenDy);
+
+                if (entScreenPos.x < -50.0f || entScreenPos.x > screenSize.x + 50.0f ||
+                    entScreenPos.y < -50.0f || entScreenPos.y > screenSize.y + 50.0f)
+                    continue;
+
+                float boxWidth = 16.0f;
+                float boxHeight = 16.0f;
+
+                ImU32 boxColor = ImColor(255, 200, 0, 220);
+
+                ImVec2 boxMin = ImVec2(entScreenPos.x - boxWidth * 0.5f, entScreenPos.y - boxHeight);
+                ImVec2 boxMax = ImVec2(entScreenPos.x + boxWidth * 0.5f, entScreenPos.y);
+
+                if (bESPShowBoxes) {
+                    draw->AddRect(boxMin, boxMax, boxColor, 0.0f, 0, 1.5f);
+                    draw->AddRect(ImVec2(boxMin.x - 1, boxMin.y - 1), ImVec2(boxMax.x + 1, boxMax.y + 1), ImColor(0, 0, 0, 160), 0.0f, 0, 1.0f);
+                }
+
+                if (bESPShowDistance) {
+                    char distText[64];
+                    snprintf(distText, sizeof(distText), "[Cont] %s", cItem.itemName.c_str());
+                    draw->AddText(ImVec2(boxMin.x, boxMax.y + 2.0f), ImColor(255, 255, 255, 230), distText);
+                }
             }
         }
     }
@@ -922,7 +1085,11 @@ namespace ESPRadar {
                     ImGui::TextDisabled("  No players nearby");
                 } else {
                     for (const auto& player : nearbyPlayers) {
-                        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "  * %s", player.name.c_str());
+                        std::string pName = player.name;
+                        if (!player.equippedWeapon.empty()) {
+                            pName += " [" + player.equippedWeapon + "]";
+                        }
+                        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "  * %s", pName.c_str());
                         ImGui::SameLine();
                         ImGui::TextDisabled("(%.1fm) [X:%.1f, Y:%.1f, Z:%.1f]", player.distance, player.x, player.y, player.z);
                     }
