@@ -1,0 +1,24 @@
+# Build outputs
+Client/Build/
+Injector/Build/
+Build/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.sln.docstates
+
+# Obsidian vault local config (se sincroniza por git en el vault remoto, no aqui)
+# Nota: el vault esta en f:\memoria\memoria\, NO en este workspace.
+
+# Config local de Cline generada por setup-portable.ps1
+# Se mantiene porque puede contener rutas especificas de cada maquina.
+.clinerules
+
+# Script de setup
+setup-portable.ps1
+
+# Licencias (clave privada secreta del vendedor + archivos .lic generados)
+keys/
+*.lic

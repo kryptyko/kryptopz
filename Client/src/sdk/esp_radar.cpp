@@ -1,76 +1,119 @@
 #include "esp_radar.hpp"
-#include "kryptopz_java.hpp"
-#include "globals.hpp"
 #include "../dependencies/imgui/imgui.h"
+#include "globals.hpp"
+#include "kryptopz_java.hpp"
+#include "kryptopz_sdk.hpp"
 
-#include <cmath>
-#include <iostream>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <iostream>
 
 namespace ESPRadar {
 
-    static std::chrono::steady_clock::time_point g_LastUpdate = std::chrono::steady_clock::now();
+    static std::chrono::steady_clock::time_point g_LastUpdate = std::chrono::steady_clock::now( );
 
     jclass FindClassSafe(JNIEnv* env, const char* name) {
         jclass found = env->FindClass(name);
-        if (found != nullptr) return found;
-        env->ExceptionClear();
+        if (found != nullptr)
+            return found;
+        env->ExceptionClear( );
 
         jclass threadClass = env->FindClass("java/lang/Thread");
-        if (!threadClass) { env->ExceptionClear(); return nullptr; }
-        
+        if (!threadClass) {
+            env->ExceptionClear( );
+            return nullptr;
+        }
+
         jmethodID currentThreadMethod = env->GetStaticMethodID(threadClass, "currentThread", "()Ljava/lang/Thread;");
-        if (!currentThreadMethod) { env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
-        
+        if (!currentThreadMethod) {
+            env->DeleteLocalRef(threadClass);
+            env->ExceptionClear( );
+            return nullptr;
+        }
+
         jobject currentThread = env->CallStaticObjectMethod(threadClass, currentThreadMethod);
-        if (!currentThread) { env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
-        
+        if (!currentThread) {
+            env->DeleteLocalRef(threadClass);
+            env->ExceptionClear( );
+            return nullptr;
+        }
+
         jmethodID getContextClassLoaderMethod = env->GetMethodID(threadClass, "getContextClassLoader", "()Ljava/lang/ClassLoader;");
-        if (!getContextClassLoaderMethod) { env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
-        
+        if (!getContextClassLoaderMethod) {
+            env->DeleteLocalRef(currentThread);
+            env->DeleteLocalRef(threadClass);
+            env->ExceptionClear( );
+            return nullptr;
+        }
+
         jobject classLoader = env->CallObjectMethod(currentThread, getContextClassLoaderMethod);
-        if (!classLoader) { env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
-        
+        if (!classLoader) {
+            env->DeleteLocalRef(currentThread);
+            env->DeleteLocalRef(threadClass);
+            env->ExceptionClear( );
+            return nullptr;
+        }
+
         jclass classLoaderClass = env->FindClass("java/lang/ClassLoader");
-        if (!classLoaderClass) { env->DeleteLocalRef(classLoader); env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
-        
+        if (!classLoaderClass) {
+            env->DeleteLocalRef(classLoader);
+            env->DeleteLocalRef(currentThread);
+            env->DeleteLocalRef(threadClass);
+            env->ExceptionClear( );
+            return nullptr;
+        }
+
         jmethodID loadClassMethod = env->GetMethodID(classLoaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
-        if (!loadClassMethod) { env->DeleteLocalRef(classLoaderClass); env->DeleteLocalRef(classLoader); env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
+        if (!loadClassMethod) {
+            env->DeleteLocalRef(classLoaderClass);
+            env->DeleteLocalRef(classLoader);
+            env->DeleteLocalRef(currentThread);
+            env->DeleteLocalRef(threadClass);
+            env->ExceptionClear( );
+            return nullptr;
+        }
 
         std::string dotName = name;
-        std::replace(dotName.begin(), dotName.end(), '/', '.');
-        
-        jstring classNameStr = env->NewStringUTF(dotName.c_str());
-        if (!classNameStr) { env->DeleteLocalRef(classLoaderClass); env->DeleteLocalRef(classLoader); env->DeleteLocalRef(currentThread); env->DeleteLocalRef(threadClass); env->ExceptionClear(); return nullptr; }
-        
+        std::replace(dotName.begin( ), dotName.end( ), '/', '.');
+
+        jstring classNameStr = env->NewStringUTF(dotName.c_str( ));
+        if (!classNameStr) {
+            env->DeleteLocalRef(classLoaderClass);
+            env->DeleteLocalRef(classLoader);
+            env->DeleteLocalRef(currentThread);
+            env->DeleteLocalRef(threadClass);
+            env->ExceptionClear( );
+            return nullptr;
+        }
+
         jclass result = (jclass)env->CallObjectMethod(classLoader, loadClassMethod, classNameStr);
-        env->ExceptionClear(); 
-        
+        env->ExceptionClear( );
+
         env->DeleteLocalRef(classNameStr);
         env->DeleteLocalRef(classLoaderClass);
         env->DeleteLocalRef(classLoader);
         env->DeleteLocalRef(currentThread);
         env->DeleteLocalRef(threadClass);
-        
+
         return result;
     }
 
-    void Update() {
+    void Update( ) {
         g_JNIDebug.jvmHooked = (pJVM != nullptr);
         g_JNIDebug.jvmAddr = reinterpret_cast<uintptr_t>(pJVM);
 
         if (pJVM == nullptr)
             return;
 
-        auto now = std::chrono::steady_clock::now();
-        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - g_LastUpdate).count() < 50)
+        auto now = std::chrono::steady_clock::now( );
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - g_LastUpdate).count( ) < 50)
             return;
         g_LastUpdate = now;
 
         JNIEnv* env = nullptr;
         bool attached = false;
-        
+
         if (pJVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
             attached = true;
         } else if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
@@ -84,9 +127,9 @@ namespace ESPRadar {
             return;
 
         auto checkException = [env](const char* context = "") {
-            if (env->ExceptionCheck()) {
-                jthrowable ex = env->ExceptionOccurred();
-                env->ExceptionClear();
+            if (env->ExceptionCheck( )) {
+                jthrowable ex = env->ExceptionOccurred( );
+                env->ExceptionClear( );
                 if (ex != nullptr) {
                     jclass exClass = env->GetObjectClass(ex);
                     jmethodID toString = env->GetMethodID(exClass, "toString", "()Ljava/lang/String;");
@@ -113,20 +156,20 @@ namespace ESPRadar {
         };
 
         jclass isoPlayerClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
-        if (checkException() || isoPlayerClass == nullptr) {
+        if (checkException( ) || isoPlayerClass == nullptr) {
             g_JNIDebug.playerInstanceValid = false;
             return;
         }
 
         jmethodID getInstanceMethod = env->GetStaticMethodID(isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
-        if (checkException() || getInstanceMethod == nullptr) {
+        if (checkException( ) || getInstanceMethod == nullptr) {
             env->DeleteLocalRef(isoPlayerClass);
             g_JNIDebug.playerInstanceValid = false;
             return;
         }
 
         jobject localPlayerObj = env->CallStaticObjectMethod(isoPlayerClass, getInstanceMethod);
-        if (checkException() || localPlayerObj == nullptr) {
+        if (checkException( ) || localPlayerObj == nullptr) {
             env->DeleteLocalRef(isoPlayerClass);
             g_JNIDebug.playerInstanceValid = false;
             std::lock_guard<std::mutex> lock(g_DataMutex);
@@ -160,6 +203,35 @@ namespace ESPRadar {
             checkException("Unlimited Carry execution");
         }
 
+        // Maintain cheats via direct EnumSet modification (bypasses Role.hasCapability check)
+        if (bGodMode) {
+            KryptopzSDK::Bindings::Player::SetCheatDirect("GOD_MODE", true);
+        }
+        if (bHealthCheat) {
+            KryptopzSDK::Bindings::Player::SetCheatDirect("HEALTH", true);
+        }
+
+        // Always Headshot cheat: force critical hit on local player via JNI
+        if (bAlwaysHeadshot) {
+            jmethodID setCriticalHitMethod = env->GetMethodID(isoPlayerClass, "setCriticalHit", "(Z)V");
+            if (!checkException("GetMethodID setCriticalHit") && setCriticalHitMethod != nullptr) {
+                env->CallVoidMethod(localPlayerObj, setCriticalHitMethod, (jboolean)1);
+                checkException("CallVoidMethod setCriticalHit");
+            }
+        }
+
+        // Verify Always Headshot: read back isCriticalHit() from the local player
+        g_JNIDebug.criticalHitCheatOn = bAlwaysHeadshot;
+        {
+            jmethodID isCriticalHitMethod = env->GetMethodID(isoPlayerClass, "isCriticalHit", "()Z");
+            if (!checkException("GetMethodID isCriticalHit") && isCriticalHitMethod != nullptr) {
+                g_JNIDebug.criticalHitActive = env->CallBooleanMethod(localPlayerObj, isCriticalHitMethod) != 0;
+                checkException("CallBooleanMethod isCriticalHit");
+            } else {
+                g_JNIDebug.criticalHitActive = false;
+            }
+        }
+
         // Fetch current game zoom level
         jclass coreClass = FindClassSafe(env, "zombie/core/Core");
         if (coreClass != nullptr) {
@@ -184,7 +256,7 @@ namespace ESPRadar {
         jmethodID getYMethod = env->GetMethodID(isoPlayerClass, "getY", "()F");
         jmethodID getZMethod = env->GetMethodID(isoPlayerClass, "getZ", "()F");
 
-        if (checkException() || getXMethod == nullptr || getYMethod == nullptr || getZMethod == nullptr) {
+        if (checkException( ) || getXMethod == nullptr || getYMethod == nullptr || getZMethod == nullptr) {
             env->DeleteLocalRef(localPlayerObj);
             env->DeleteLocalRef(isoPlayerClass);
             return;
@@ -193,7 +265,7 @@ namespace ESPRadar {
         float px = env->CallFloatMethod(localPlayerObj, getXMethod);
         float py = env->CallFloatMethod(localPlayerObj, getYMethod);
         float pz = env->CallFloatMethod(localPlayerObj, getZMethod);
-        checkException();
+        checkException( );
 
         {
             std::lock_guard<std::mutex> lock(g_DataMutex);
@@ -257,7 +329,8 @@ namespace ESPRadar {
 
                                         for (int i = 0; i < count; ++i) {
                                             jobject zombieObj = env->CallObjectMethod(zombieListObj, getMethod, i);
-                                            if (checkException("CallObjectMethod ArrayList.get (Zombie)") || zombieObj == nullptr) continue;
+                                            if (checkException("CallObjectMethod ArrayList.get (Zombie)") || zombieObj == nullptr)
+                                                continue;
 
                                             bool dead = false;
                                             if (zIsDead != nullptr) {
@@ -293,7 +366,8 @@ namespace ESPRadar {
                                         env->DeleteLocalRef(isoZombieClass);
                                     }
                                 }
-                                if (arrayListClass != nullptr) env->DeleteLocalRef(arrayListClass);
+                                if (arrayListClass != nullptr)
+                                    env->DeleteLocalRef(arrayListClass);
                                 env->DeleteLocalRef(zombieListObj);
                             }
                         }
@@ -320,7 +394,8 @@ namespace ESPRadar {
 
                                         for (jsize i = 0; i < objCount; i++) {
                                             jobject obj = env->GetObjectArrayElement(objArray, i);
-                                            if (checkException("GetObjectArrayElement (Set)") || obj == nullptr) continue;
+                                            if (checkException("GetObjectArrayElement (Set)") || obj == nullptr)
+                                                continue;
 
                                             if (isoZombieClass != nullptr && env->IsInstanceOf(obj, isoZombieClass)) {
                                                 bool dead = false;
@@ -366,11 +441,13 @@ namespace ESPRadar {
                                             }
                                             env->DeleteLocalRef(obj);
                                         }
-                                        if (isoZombieClass != nullptr) env->DeleteLocalRef(isoZombieClass);
+                                        if (isoZombieClass != nullptr)
+                                            env->DeleteLocalRef(isoZombieClass);
                                         env->DeleteLocalRef(objArray);
                                     }
                                 }
-                                if (setClass != nullptr) env->DeleteLocalRef(setClass);
+                                if (setClass != nullptr)
+                                    env->DeleteLocalRef(setClass);
                                 env->DeleteLocalRef(objectSetObj);
                             }
                         }
@@ -399,7 +476,8 @@ namespace ESPRadar {
 
                                             for (jsize i = 0; i < objCount; i++) {
                                                 jobject obj = env->GetObjectArrayElement(objArray, i);
-                                                if (checkException("GetObjectArrayElement (IDToZombieMap)") || obj == nullptr) continue;
+                                                if (checkException("GetObjectArrayElement (IDToZombieMap)") || obj == nullptr)
+                                                    continue;
 
                                                 if (isoZombieClass != nullptr && env->IsInstanceOf(obj, isoZombieClass)) {
                                                     bool dead = false;
@@ -445,7 +523,8 @@ namespace ESPRadar {
                                                 }
                                                 env->DeleteLocalRef(obj);
                                             }
-                                            if (isoZombieClass != nullptr) env->DeleteLocalRef(isoZombieClass);
+                                            if (isoZombieClass != nullptr)
+                                                env->DeleteLocalRef(isoZombieClass);
                                             env->DeleteLocalRef(objArray);
                                         }
                                     }
@@ -475,7 +554,7 @@ namespace ESPRadar {
                                                 if (!checkException("CallObjectMethod toArray (Players)") && objArray != nullptr) {
                                                     jsize pCount = env->GetArrayLength(objArray);
                                                     g_JNIDebug.playerCount = pCount;
-                                                    
+
                                                     jmethodID pGetX = env->GetMethodID(isoPlayerClass, "getX", "()F");
                                                     jmethodID pGetY = env->GetMethodID(isoPlayerClass, "getY", "()F");
                                                     jmethodID pGetZ = env->GetMethodID(isoPlayerClass, "getZ", "()F");
@@ -484,7 +563,8 @@ namespace ESPRadar {
 
                                                     for (jsize i = 0; i < pCount; ++i) {
                                                         jobject pObj = env->GetObjectArrayElement(objArray, i);
-                                                        if (checkException("GetObjectArrayElement (Player)") || pObj == nullptr) continue;
+                                                        if (checkException("GetObjectArrayElement (Player)") || pObj == nullptr)
+                                                            continue;
 
                                                         if (env->IsSameObject(pObj, localPlayerObj)) {
                                                             env->DeleteLocalRef(pObj);
@@ -558,27 +638,105 @@ namespace ESPRadar {
                                                     env->DeleteLocalRef(objArray);
                                                 }
                                             }
-                                            if (collectionClass != nullptr) env->DeleteLocalRef(collectionClass);
+                                            if (collectionClass != nullptr)
+                                                env->DeleteLocalRef(collectionClass);
                                             env->DeleteLocalRef(collectionObj);
                                         }
                                     }
-                                    if (hashMapClass != nullptr) env->DeleteLocalRef(hashMapClass);
+                                    if (hashMapClass != nullptr)
+                                        env->DeleteLocalRef(hashMapClass);
                                     env->DeleteLocalRef(playerMapObj);
                                 }
                             }
                             env->DeleteLocalRef(gameClientClass2);
                         }
 
+                        // Fetch Remote Player Positions from WorldMapRemotePlayers (used by UIWorldMap)
+                        jclass worldMapRemotePlayersClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayers");
+                        if (!checkException("FindClass WorldMapRemotePlayers") && worldMapRemotePlayersClass != nullptr) {
+                            jfieldID instanceField = env->GetStaticFieldID(worldMapRemotePlayersClass, "instance", "Lzombie/worldMap/WorldMapRemotePlayers;");
+                            if (!checkException("GetStaticFieldID WorldMapRemotePlayers.instance") && instanceField != nullptr) {
+                                jobject remotePlayersObj = env->GetStaticObjectField(worldMapRemotePlayersClass, instanceField);
+                                if (!checkException("GetStaticObjectField WorldMapRemotePlayers.instance") && remotePlayersObj != nullptr) {
+                                    jmethodID getPlayersMethod = env->GetMethodID(worldMapRemotePlayersClass, "getPlayers", "()Ljava/util/ArrayList;");
+                                    if (!checkException("GetMethodID getPlayers") && getPlayersMethod != nullptr) {
+                                        jobject playerListObj = env->CallObjectMethod(remotePlayersObj, getPlayersMethod);
+                                        if (!checkException("CallObjectMethod getPlayers") && playerListObj != nullptr) {
+                                            jclass arrayListClass2 = FindClassSafe(env, "java/util/ArrayList");
+                                            jmethodID sizeMethod2 = (arrayListClass2 != nullptr) ? env->GetMethodID(arrayListClass2, "size", "()I") : nullptr;
+                                            jmethodID getMethod2 = (arrayListClass2 != nullptr) ? env->GetMethodID(arrayListClass2, "get", "(I)Ljava/lang/Object;") : nullptr;
+                                            if (!checkException("GetMethodID ArrayList (MapPlayers)") && sizeMethod2 != nullptr && getMethod2 != nullptr) {
+                                                jint mapPlayerCount = env->CallIntMethod(playerListObj, sizeMethod2);
+                                                checkException("CallIntMethod size (MapPlayers)");
+
+                                                jclass remotePlayerClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayer");
+                                                jmethodID rpGetUsername = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getUsername", "()Ljava/lang/String;") : nullptr;
+                                                jmethodID rpGetX = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getX", "()F") : nullptr;
+                                                jmethodID rpGetY = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getY", "()F") : nullptr;
+                                                jmethodID rpGetOnlineID = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getOnlineID", "()S") : nullptr;
+                                                jmethodID rpIsInvisible = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "isInvisible", "()Z") : nullptr;
+                                                jmethodID rpIsDisguised = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "isDisguised", "()Z") : nullptr;
+                                                checkException("GetMethodID WorldMapRemotePlayer getters");
+
+                                                std::vector<WorldMapPlayerData> mapPlayers;
+                                                mapPlayers.reserve(mapPlayerCount);
+
+                                                for (jint i = 0; i < mapPlayerCount; ++i) {
+                                                    jobject rpObj = env->CallObjectMethod(playerListObj, getMethod2, i);
+                                                    if (checkException("CallObjectMethod get (MapPlayers)") || rpObj == nullptr)
+                                                        continue;
+
+                                                    WorldMapPlayerData pData;
+                                                    pData.x = (rpGetX != nullptr) ? env->CallFloatMethod(rpObj, rpGetX) : 0.0f;
+                                                    pData.y = (rpGetY != nullptr) ? env->CallFloatMethod(rpObj, rpGetY) : 0.0f;
+                                                    pData.onlineID = (rpGetOnlineID != nullptr) ? (short)env->functions->CallShortMethod(env, rpObj, rpGetOnlineID) : 0;
+                                                    pData.invisible = (rpIsInvisible != nullptr) && env->CallBooleanMethod(rpObj, rpIsInvisible);
+                                                    pData.disguised = (rpIsDisguised != nullptr) && env->CallBooleanMethod(rpObj, rpIsDisguised);
+                                                    checkException("CallFloatMethod getX/Y (MapPlayers)");
+
+                                                    if (rpGetUsername != nullptr) {
+                                                        jstring nameJStr = (jstring)env->CallObjectMethod(rpObj, rpGetUsername);
+                                                        checkException("CallObjectMethod getUsername (MapPlayers)");
+                                                        if (nameJStr != nullptr) {
+                                                            const char* nameCStr = env->GetStringUTFChars(nameJStr, nullptr);
+                                                            if (nameCStr != nullptr) {
+                                                                pData.name = nameCStr;
+                                                                env->ReleaseStringUTFChars(nameJStr, nameCStr);
+                                                            }
+                                                            env->DeleteLocalRef(nameJStr);
+                                                        }
+                                                    }
+
+                                                    mapPlayers.push_back(pData);
+                                                    env->DeleteLocalRef(rpObj);
+                                                }
+
+                                                {
+                                                    std::lock_guard<std::mutex> lock(g_DataMutex);
+                                                    g_MapPlayers = std::move(mapPlayers);
+                                                }
+                                            }
+                                            if (arrayListClass2 != nullptr)
+                                                env->DeleteLocalRef(arrayListClass2);
+                                            env->DeleteLocalRef(playerListObj);
+                                        }
+                                    }
+                                    env->DeleteLocalRef(remotePlayersObj);
+                                }
+                            }
+                            env->DeleteLocalRef(worldMapRemotePlayersClass);
+                        }
+
                         // Fetch World Items from Grid Squares (Throttled to 1 per second)
                         static std::vector<TargetEntity> cachedItems;
                         static std::vector<ContainerItemData> cachedContainerItems;
-                        static std::chrono::steady_clock::time_point lastItemScan = std::chrono::steady_clock::now();
+                        static std::chrono::steady_clock::time_point lastItemScan = std::chrono::steady_clock::now( );
 
                         if (bEnableItems) {
-                            auto now = std::chrono::steady_clock::now();
-                            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastItemScan).count() > 1000) {
+                            auto now = std::chrono::steady_clock::now( );
+                            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastItemScan).count( ) > 1000) {
                                 lastItemScan = now;
-                                cachedItems.clear();
+                                cachedItems.clear( );
 
                                 jmethodID getGridSquareMethod = env->GetMethodID(isoCellClass, "getGridSquare", "(III)Lzombie/iso/IsoGridSquare;");
                                 jclass gridSquareClass = FindClassSafe(env, "zombie/iso/IsoGridSquare");
@@ -598,7 +756,7 @@ namespace ESPRadar {
                                 jmethodID iGetY = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getY", "()F") : nullptr;
                                 jmethodID iGetZ = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getZ", "()F") : nullptr;
                                 jmethodID iGetItem = (isoItemClass != nullptr) ? env->GetMethodID(isoItemClass, "getItem", "()Lzombie/inventory/InventoryItem;") : nullptr;
-                                
+
                                 jclass isoObjectClass = FindClassSafe(env, "zombie/iso/IsoObject");
                                 jmethodID getContainerMethod = (isoObjectClass != nullptr) ? env->GetMethodID(isoObjectClass, "getContainer", "()Lzombie/inventory/ItemContainer;") : nullptr;
                                 jmethodID objGetX = (isoObjectClass != nullptr) ? env->GetMethodID(isoObjectClass, "getX", "()F") : nullptr;
@@ -612,11 +770,11 @@ namespace ESPRadar {
                                 jmethodID invGetName = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getName", "()Ljava/lang/String;") : nullptr;
                                 jmethodID invGetCategory = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getCategory", "()Ljava/lang/String;") : nullptr;
                                 jmethodID invGetDisplayCategory = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getDisplayCategory", "()Ljava/lang/String;") : nullptr;
-                                
+
                                 jclass handWeaponClass = FindClassSafe(env, "zombie/inventory/types/HandWeapon");
                                 jmethodID hwIsRanged = (handWeaponClass != nullptr) ? env->GetMethodID(handWeaponClass, "isRanged", "()Z") : nullptr;
 
-                                cachedContainerItems.clear();
+                                cachedContainerItems.clear( );
 
                                 int minX = (int)px - 30;
                                 int maxX = (int)px + 30;
@@ -678,7 +836,8 @@ namespace ESPRadar {
                                                                             if (dCatStr != nullptr) {
                                                                                 const char* cDCat = env->GetStringUTFChars(dCatStr, nullptr);
                                                                                 if (cDCat) {
-                                                                                    if (std::string(cDCat) == "Ammo") ent.category = "Ammo";
+                                                                                    if (std::string(cDCat) == "Ammo")
+                                                                                        ent.category = "Ammo";
                                                                                     env->ReleaseStringUTFChars(dCatStr, cDCat);
                                                                                 }
                                                                                 env->DeleteLocalRef(dCatStr);
@@ -695,8 +854,8 @@ namespace ESPRadar {
                                                                         env->DeleteLocalRef(invItemObj);
                                                                     }
                                                                 }
-                                                                
-                                                                if (ent.category.empty() || IsCategoryEnabled(ent.category)) {
+
+                                                                if (ent.category.empty( ) || IsCategoryEnabled(ent.category)) {
                                                                     cachedItems.push_back(ent);
                                                                 }
                                                             }
@@ -728,7 +887,9 @@ namespace ESPRadar {
                                                                                 jobject invItemObj = env->CallObjectMethod(itemsListObj, getMethod, k);
                                                                                 if (invItemObj != nullptr) {
                                                                                     ContainerItemData cData;
-                                                                                    cData.x = ix; cData.y = iy; cData.z = iz;
+                                                                                    cData.x = ix;
+                                                                                    cData.y = iy;
+                                                                                    cData.z = iz;
                                                                                     cData.itemName = "Unknown";
                                                                                     if (invGetName != nullptr) {
                                                                                         jstring nameStr = (jstring)env->CallObjectMethod(invItemObj, invGetName);
@@ -756,7 +917,8 @@ namespace ESPRadar {
                                                                                             if (dCatStr != nullptr) {
                                                                                                 const char* cDCat = env->GetStringUTFChars(dCatStr, nullptr);
                                                                                                 if (cDCat) {
-                                                                                                    if (std::string(cDCat) == "Ammo") cData.category = "Ammo";
+                                                                                                    if (std::string(cDCat) == "Ammo")
+                                                                                                        cData.category = "Ammo";
                                                                                                     env->ReleaseStringUTFChars(dCatStr, cDCat);
                                                                                                 }
                                                                                                 env->DeleteLocalRef(dCatStr);
@@ -771,7 +933,7 @@ namespace ESPRadar {
                                                                                             }
                                                                                         }
                                                                                     }
-                                                                                    if (cData.category.empty() || IsCategoryEnabled(cData.category)) {
+                                                                                    if (cData.category.empty( ) || IsCategoryEnabled(cData.category)) {
                                                                                         cachedContainerItems.push_back(cData);
                                                                                     }
                                                                                     env->DeleteLocalRef(invItemObj);
@@ -794,13 +956,18 @@ namespace ESPRadar {
                                         }
                                     }
                                 }
-                                if (invItemClass) env->DeleteLocalRef(invItemClass);
-                                if (handWeaponClass) env->DeleteLocalRef(handWeaponClass);
-                                if (isoItemClass) env->DeleteLocalRef(isoItemClass);
-                                if (arrayListClass) env->DeleteLocalRef(arrayListClass);
-                                if (gridSquareClass) env->DeleteLocalRef(gridSquareClass);
+                                if (invItemClass)
+                                    env->DeleteLocalRef(invItemClass);
+                                if (handWeaponClass)
+                                    env->DeleteLocalRef(handWeaponClass);
+                                if (isoItemClass)
+                                    env->DeleteLocalRef(isoItemClass);
+                                if (arrayListClass)
+                                    env->DeleteLocalRef(arrayListClass);
+                                if (gridSquareClass)
+                                    env->DeleteLocalRef(gridSquareClass);
                             }
-                            
+
                             // Add cached items to newEntities, updating distance
                             for (auto& item : cachedItems) {
                                 float dx = item.x - px;
@@ -823,7 +990,8 @@ namespace ESPRadar {
 
                         env->DeleteLocalRef(currentCellObj);
                     }
-                    if (isoCellClass != nullptr) env->DeleteLocalRef(isoCellClass);
+                    if (isoCellClass != nullptr)
+                        env->DeleteLocalRef(isoCellClass);
                     env->DeleteLocalRef(isoWorldObj);
                 }
             }
@@ -836,8 +1004,10 @@ namespace ESPRadar {
         int zCount = 0;
         int pCount = 0;
         for (const auto& e : newEntities) {
-            if (e.isZombie) zCount++;
-            if (e.isPlayer) pCount++;
+            if (e.isZombie)
+                zCount++;
+            if (e.isPlayer)
+                pCount++;
         }
         g_JNIDebug.zombieCount = zCount;
         g_JNIDebug.playerCount = pCount;
@@ -849,26 +1019,26 @@ namespace ESPRadar {
         }
     }
 
-    void RenderRadar() {
+    void RenderRadar( ) {
         if (!bEnableRadar)
             return;
 
         // Set the background color to be fully transparent for the window itself
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-        
+
         ImGui::SetNextWindowSize(ImVec2(220, 240), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin("2D Radar", &bEnableRadar, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-            ImGui::End();
-            ImGui::PopStyleColor();
+            ImGui::End( );
+            ImGui::PopStyleColor( );
             return;
         }
 
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        ImVec2 winPos = ImGui::GetWindowPos();
-        ImVec2 winSize = ImGui::GetWindowSize();
+        ImDrawList* draw = ImGui::GetWindowDrawList( );
+        ImVec2 winPos = ImGui::GetWindowPos( );
+        ImVec2 winSize = ImGui::GetWindowSize( );
 
-        float contentTop = winPos.y + ImGui::GetFrameHeight();
-        float contentHeight = winSize.y - ImGui::GetFrameHeight();
+        float contentTop = winPos.y + ImGui::GetFrameHeight( );
+        float contentHeight = winSize.y - ImGui::GetFrameHeight( );
         ImVec2 center = ImVec2(winPos.x + winSize.x * 0.5f, contentTop + contentHeight * 0.5f);
         float radius = (std::min)(winSize.x * 0.45f, contentHeight * 0.45f);
 
@@ -918,10 +1088,10 @@ namespace ESPRadar {
                 draw->AddCircleFilled(dotPos, dotSize, dotColor);
                 if (ent.isPlayer) {
                     std::string drawText = ent.name;
-                    if (!ent.equippedWeapon.empty()) {
+                    if (!ent.equippedWeapon.empty( )) {
                         drawText += " [" + ent.equippedWeapon + "]";
                     }
-                    draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(200, 230, 255, 255), drawText.c_str());
+                    draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(200, 230, 255, 255), drawText.c_str( ));
                 }
             }
         }
@@ -931,16 +1101,16 @@ namespace ESPRadar {
         ImGui::SetNextItemWidth(winSize.x - 20);
         ImGui::SliderFloat("##Zoom", &fRadarScale, 1.0f, 8.0f, "Zoom: %.1fx");
 
-        ImGui::End();
-        ImGui::PopStyleColor();
+        ImGui::End( );
+        ImGui::PopStyleColor( );
     }
 
-    void RenderESP() {
+    void RenderESP( ) {
         if (!bEnableZombieESP && !bEnablePlayerESP && !bEnableItems)
             return;
 
-        ImDrawList* draw = ImGui::GetBackgroundDrawList();
-        ImVec2 screenSize = ImGui::GetIO().DisplaySize;
+        ImDrawList* draw = ImGui::GetBackgroundDrawList( );
+        ImVec2 screenSize = ImGui::GetIO( ).DisplaySize;
         ImVec2 screenCenter = ImVec2(screenSize.x * 0.5f, screenSize.y * 0.5f);
 
         std::vector<TargetEntity> entitiesCopy;
@@ -957,9 +1127,12 @@ namespace ESPRadar {
             return;
 
         for (const auto& ent : entitiesCopy) {
-            if (ent.isZombie && !bEnableZombieESP) continue;
-            if (ent.isPlayer && !bEnablePlayerESP) continue;
-            if (ent.isItem && !bEnableItems) continue;
+            if (ent.isZombie && !bEnableZombieESP)
+                continue;
+            if (ent.isPlayer && !bEnablePlayerESP)
+                continue;
+            if (ent.isItem && !bEnableItems)
+                continue;
 
             float dx = ent.x - localPosCopy.x;
             float dy = ent.y - localPosCopy.y;
@@ -990,10 +1163,10 @@ namespace ESPRadar {
 
             if (bESPShowDistance) {
                 char distText[128];
-                if (ent.isPlayer && !ent.equippedWeapon.empty()) {
-                    snprintf(distText, sizeof(distText), "%s [%s] [%.1fm]", ent.name.c_str(), ent.equippedWeapon.c_str(), ent.distance);
+                if (ent.isPlayer && !ent.equippedWeapon.empty( )) {
+                    snprintf(distText, sizeof(distText), "%s [%s] [%.1fm]", ent.name.c_str( ), ent.equippedWeapon.c_str( ), ent.distance);
                 } else {
-                    snprintf(distText, sizeof(distText), "%s [%.1fm]", ent.name.c_str(), ent.distance);
+                    snprintf(distText, sizeof(distText), "%s [%.1fm]", ent.name.c_str( ), ent.distance);
                 }
                 draw->AddText(ImVec2(boxMin.x, boxMax.y + 2.0f), ImColor(255, 255, 255, 230), distText);
             }
@@ -1029,25 +1202,27 @@ namespace ESPRadar {
 
                 if (bESPShowDistance) {
                     char distText[64];
-                    snprintf(distText, sizeof(distText), "[Cont] %s", cItem.itemName.c_str());
+                    snprintf(distText, sizeof(distText), "[Cont] %s", cItem.itemName.c_str( ));
                     draw->AddText(ImVec2(boxMin.x, boxMax.y + 2.0f), ImColor(255, 255, 255, 230), distText);
                 }
             }
         }
     }
 
-    void RenderOverlay() {
+    void RenderOverlay( ) {
         if (!bEnableHUDOverlay)
             return;
 
         PlayerPos localPosCopy;
         std::vector<TargetEntity> entitiesCopy;
         std::vector<ContainerItemData> containerItemsCopy;
+        std::vector<WorldMapPlayerData> mapPlayersCopy;
         {
             std::lock_guard<std::mutex> lock(g_DataMutex);
             localPosCopy = g_LocalPlayerPos;
             entitiesCopy = g_Entities;
             containerItemsCopy = g_ContainerItems;
+            mapPlayersCopy = g_MapPlayers;
         }
 
         ImGui::SetNextWindowPos(ImVec2(15.0f, 15.0f), ImGuiCond_FirstUseEver);
@@ -1060,7 +1235,7 @@ namespace ESPRadar {
 
         if (ImGui::Begin("##KryptopzHUDOverlay", nullptr, flags)) {
             ImGui::TextColored(ImVec4(0.82f, 0.16f, 0.14f, 1.0f), "Kryptopz HUD");
-            ImGui::Separator();
+            ImGui::Separator( );
 
             if (bShowLocalCoords) {
                 if (localPosCopy.valid) {
@@ -1078,20 +1253,42 @@ namespace ESPRadar {
                     }
                 }
 
-                ImGui::Spacing();
-                ImGui::Text("Nearby Players (%d):", (int)nearbyPlayers.size());
+                ImGui::Spacing( );
+                ImGui::Text("Nearby Players (%d):", (int)nearbyPlayers.size( ));
 
-                if (nearbyPlayers.empty()) {
+                if (nearbyPlayers.empty( )) {
                     ImGui::TextDisabled("  No players nearby");
                 } else {
                     for (const auto& player : nearbyPlayers) {
                         std::string pName = player.name;
-                        if (!player.equippedWeapon.empty()) {
+                        if (!player.equippedWeapon.empty( )) {
                             pName += " [" + player.equippedWeapon + "]";
                         }
-                        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "  * %s", pName.c_str());
-                        ImGui::SameLine();
+                        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "  * %s", pName.c_str( ));
+                        ImGui::SameLine( );
                         ImGui::TextDisabled("(%.1fm) [X:%.1f, Y:%.1f, Z:%.1f]", player.distance, player.x, player.y, player.z);
+                    }
+                }
+            }
+
+            if (bShowMapPlayersList) {
+                ImGui::Spacing( );
+                ImGui::TextColored(ImVec4(0.6f, 0.9f, 0.4f, 1.0f), "Map Players (WorldMapRemotePlayers) (%d):", (int)mapPlayersCopy.size( ));
+
+                if (mapPlayersCopy.empty( )) {
+                    ImGui::TextDisabled("  No remote players on map");
+                } else {
+                    for (const auto& mp : mapPlayersCopy) {
+                        std::string pName = mp.name.empty( ) ? "???" : mp.name;
+                        if (mp.invisible) {
+                            pName += " [INVIS]";
+                        }
+                        if (mp.disguised) {
+                            pName += " [DISC]";
+                        }
+                        ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "  * %s", pName.c_str( ));
+                        ImGui::SameLine( );
+                        ImGui::TextDisabled("(ID:%d) [X:%.1f, Y:%.1f]", (int)mp.onlineID, mp.x, mp.y);
                     }
                 }
             }
@@ -1104,28 +1301,28 @@ namespace ESPRadar {
                     }
                 }
 
-                ImGui::Spacing();
-                ImGui::Text("Nearby Zombies (%d):", (int)nearbyZombies.size());
+                ImGui::Spacing( );
+                ImGui::Text("Nearby Zombies (%d):", (int)nearbyZombies.size( ));
 
-                if (nearbyZombies.empty()) {
+                if (nearbyZombies.empty( )) {
                     ImGui::TextDisabled("  No zombies nearby");
                 } else {
-                    int maxDisplay = (std::min)((int)nearbyZombies.size(), 5);
+                    int maxDisplay = (std::min)((int)nearbyZombies.size( ), 5);
                     for (int i = 0; i < maxDisplay; i++) {
                         const auto& z = nearbyZombies[i];
                         ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "  * Zombie #%d", i + 1);
-                        ImGui::SameLine();
+                        ImGui::SameLine( );
                         ImGui::TextDisabled("(%.1fm) [X:%.1f, Y:%.1f, Z:%.1f]", z.distance, z.x, z.y, z.z);
                     }
-                    if ((int)nearbyZombies.size() > 5) {
-                        ImGui::TextDisabled("  ... and %d more zombies", (int)nearbyZombies.size() - 5);
+                    if ((int)nearbyZombies.size( ) > 5) {
+                        ImGui::TextDisabled("  ... and %d more zombies", (int)nearbyZombies.size( ) - 5);
                     }
                 }
             }
 
             if (bShowJNIDebug) {
-                ImGui::Spacing();
-                ImGui::Separator();
+                ImGui::Spacing( );
+                ImGui::Separator( );
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "[Debug Status]");
                 ImGui::Text("  JVM Hook: %s [0x%llX]", g_JNIDebug.jvmHooked ? "OK" : "FAIL", (unsigned long long)g_JNIDebug.jvmAddr);
                 ImGui::Text("  JNI Attach: %s [0x%llX]", g_JNIDebug.jniAttached ? "OK" : "DETACHED", (unsigned long long)g_JNIDebug.jniAddr);
@@ -1133,21 +1330,27 @@ namespace ESPRadar {
                 ImGui::Text("  World Cell: %s", g_JNIDebug.currentCellValid ? "OK (Loaded)" : "Searching...");
                 ImGui::Text("  Cell Objects: %d (Objects), %d (Zombies)", g_JNIDebug.objectListSize, g_JNIDebug.zombieListSize);
                 ImGui::Text("  Nearby Filtered: %d Zombies, %d Players", g_JNIDebug.zombieCount, g_JNIDebug.playerCount);
-                if (!g_JNIDebug.lastException.empty()) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Last Ex: %s", g_JNIDebug.lastException.c_str());
+                if (g_JNIDebug.criticalHitCheatOn) {
+                    const char* criticalState = g_JNIDebug.criticalHitActive ? "OK (isCriticalHit = true)" : "FAIL (isCriticalHit = false)";
+                    ImGui::TextColored(g_JNIDebug.criticalHitActive ? ImVec4(0.2f, 1.0f, 0.2f, 1.0f) : ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Always Headshot: %s", criticalState);
+                } else {
+                    ImGui::TextDisabled("  Always Headshot: OFF");
                 }
-                ImGui::Text("  FPS: %.1f", ImGui::GetIO().Framerate);
-                
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "[Container Items (%d)]", (int)containerItemsCopy.size());
+                if (!g_JNIDebug.lastException.empty( )) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Last Ex: %s", g_JNIDebug.lastException.c_str( ));
+                }
+                ImGui::Text("  FPS: %.1f", ImGui::GetIO( ).Framerate);
+
+                ImGui::Spacing( );
+                ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "[Container Items (%d)]", (int)containerItemsCopy.size( ));
                 if (ImGui::TreeNode("View Items...")) {
                     for (const auto& citem : containerItemsCopy) {
-                        ImGui::Text("  - %s (%.1fm)", citem.itemName.c_str(), citem.distance);
+                        ImGui::Text("  - %s (%.1fm)", citem.itemName.c_str( ), citem.distance);
                     }
-                    ImGui::TreePop();
+                    ImGui::TreePop( );
                 }
             }
         }
-        ImGui::End();
+        ImGui::End( );
     }
-}
+} // namespace ESPRadar

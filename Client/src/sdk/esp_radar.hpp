@@ -1,10 +1,10 @@
 #pragma once
 
-#include <vector>
-#include <string>
-#include <mutex>
 #include <Windows.h>
 #include <jni.h>
+#include <mutex>
+#include <string>
+#include <vector>
 
 struct TargetEntity {
     float x = 0.0f;
@@ -37,6 +37,15 @@ struct ContainerItemData {
     std::string category;
 };
 
+struct WorldMapPlayerData {
+    std::string name;
+    float x = 0.0f;
+    float y = 0.0f;
+    short onlineID = 0;
+    bool invisible = false;
+    bool disguised = false;
+};
+
 struct JNIDebugStatus {
     bool jvmHooked = false;
     bool jniAttached = false;
@@ -48,6 +57,8 @@ struct JNIDebugStatus {
     int playerCount = 0;
     int objectListSize = 0;
     int zombieListSize = 0;
+    bool criticalHitActive = false;
+    bool criticalHitCheatOn = false;
     std::string lastException;
 };
 
@@ -58,9 +69,12 @@ namespace ESPRadar {
     inline bool bEnablePlayerESP = true;
     inline bool bEnableItems = true;
     inline bool bESPShowBoxes = true;
-    
+
     // Player Hacks
     inline bool bUnlimitedCarry = false;
+    inline bool bGodMode = false;
+    inline bool bHealthCheat = false;
+    inline bool bAlwaysHeadshot = false;
 
     // Item Filters
     inline bool bFilterMelee = true;
@@ -73,13 +87,20 @@ namespace ESPRadar {
     inline bool bFilterOther = true;
 
     inline bool IsCategoryEnabled(const std::string& cat) {
-        if (cat == "Melee") return bFilterMelee;
-        if (cat == "Firearm") return bFilterFirearms;
-        if (cat == "Ammo") return bFilterAmmo;
-        if (cat == "Food") return bFilterFood;
-        if (cat == "FirstAid") return bFilterMedical;
-        if (cat == "Literature") return bFilterLiterature;
-        if (cat == "Clothing") return bFilterClothing;
+        if (cat == "Melee")
+            return bFilterMelee;
+        if (cat == "Firearm")
+            return bFilterFirearms;
+        if (cat == "Ammo")
+            return bFilterAmmo;
+        if (cat == "Food")
+            return bFilterFood;
+        if (cat == "FirstAid")
+            return bFilterMedical;
+        if (cat == "Literature")
+            return bFilterLiterature;
+        if (cat == "Clothing")
+            return bFilterClothing;
         return bFilterOther;
     }
 
@@ -93,6 +114,7 @@ namespace ESPRadar {
     inline bool bShowLocalCoords = true;
     inline bool bShowNearbyPlayersList = true;
     inline bool bShowNearbyZombiesList = true;
+    inline bool bShowMapPlayersList = true;
     inline bool bShowJNIDebug = true;
 
     inline JNIDebugStatus g_JNIDebug;
@@ -101,11 +123,12 @@ namespace ESPRadar {
     inline PlayerPos g_LocalPlayerPos;
     inline std::vector<TargetEntity> g_Entities;
     inline std::vector<ContainerItemData> g_ContainerItems;
+    inline std::vector<WorldMapPlayerData> g_MapPlayers;
     inline std::mutex g_DataMutex;
 
     // Functions
-    void Update();
-    void RenderRadar();
-    void RenderESP();
-    void RenderOverlay();
-}
+    void Update( );
+    void RenderRadar( );
+    void RenderESP( );
+    void RenderOverlay( );
+} // namespace ESPRadar

@@ -119,6 +119,8 @@
     <ClCompile Include="src\sdk\kryptopz_java.cpp" />
     <ClCompile Include="src\sdk\kryptopz_sdk.cpp" />
     <ClCompile Include="src\sdk\esp_radar.cpp" />
+    <ClCompile Include="src\sdk\license\hwid.cpp" />
+    <ClCompile Include="src\sdk\license\license.cpp" />
     <ClCompile Include="src\utils\utils.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -170,10 +172,20 @@
     <ClInclude Include="src\sdk\globals.hpp" />
     <ClInclude Include="src\sdk\kryptopz_java.hpp" />
     <ClInclude Include="src\sdk\kryptopz_sdk.hpp" />
+    <ClInclude Include="src\sdk\license\hwid.hpp" />
+    <ClInclude Include="src\sdk\license\license.hpp" />
+    <ClInclude Include="src\sdk\license\public_key.hpp" />
     <ClInclude Include="src\sdk\esp_radar.hpp" />
+    <ClInclude Include="src\sdk\version.hpp" />
     <ClInclude Include="src\utils\utils.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <PropertyGroup>
+    <PostBuildEvent Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+      <Command>call "$(ProjectDir)archive_dll.bat" "$(OutDir)" "$(TargetName).dll" "0.3.0"</Command>
+      <Message>Archiving previous DLL build to Build\Release\archive\</Message>
+    </PostBuildEvent>
+  </PropertyGroup>
 </Project>

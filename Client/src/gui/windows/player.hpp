@@ -1,43 +1,48 @@
 #pragma once
-//#include "gui_includes.hpp"
-//#include "../sdk/KryptopzSDK.h"
-//#include "../sdk/KryptopzJava.h"
-//#include "../../jvm/calls/player.hpp"
-//#include "../../jvm/calls/skills.h"
+// #include "gui_includes.hpp"
+// #include "../sdk/KryptopzSDK.h"
+// #include "../sdk/KryptopzJava.h"
+// #include "../../jvm/calls/player.hpp"
+// #include "../../jvm/calls/skills.h"
 
 #include "../../console/console.hpp"
-#include "../../sdk/kryptopz_sdk.hpp"
-#include "../../sdk/kryptopz_java.hpp"
 #include "../../sdk/esp_radar.hpp"
+#include "../../sdk/kryptopz_java.hpp"
+#include "../../sdk/kryptopz_sdk.hpp"
 
 static bool SetDebug = false;
 
-inline void RenderPlayer() {
-    auto draw = ImGui::GetWindowDrawList();
-    auto pos = ImGui::GetWindowPos();
-    
-    static bool checkbox[10]{};
-    static bool checkbox2[6]{};
+inline void RenderPlayer( ) {
+    auto draw = ImGui::GetWindowDrawList( );
+    auto pos = ImGui::GetWindowPos( );
 
-    //static int combobox, sliderscalar = 0, sliderTemperature = 15;
-    //const char* combobox_items[5] = { "Admin", "Moderator", "Overseer", "GM", "Observer" };
+    static bool checkbox[10]{ };
+    static bool checkbox2[6]{ };
+
+    // static int combobox, sliderscalar = 0, sliderTemperature = 15;
+    // const char* combobox_items[5] = { "Admin", "Moderator", "Overseer", "GM", "Observer" };
     const char* perkFieldList[] = {
         "Fitness", "Strength", "Sprinting", "Lightfoot", "Nimble", "Sneak", "Axe", "Blunt",
         "SmallBlunt", "LongBlade", "SmallBlade", "Spear", "Maintenance", "Woodwork", "Cooking",
         "Farming", "Doctor", "Electricity", "MetalWelding", "Mechanics", "Tailoring", "Aiming",
-        "Reloading", "Fishing", "Trapping", "PlantScavenging"
-    };
+        "Reloading", "Fishing", "Trapping", "PlantScavenging"};
 
     draw->AddText(Fonts::medium, 15.0f, ImVec2(pos.x + 25, pos.y + 65), ImColor(1.0f, 1.0f, 1.0f, 0.8f), "Player Settings");
 
-    ImGui::SetCursorPos({ 25, 92 });
+    ImGui::SetCursorPos({25, 92});
     ImGui::BeginChild("##PlayerChild", ImVec2(235, 230), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
     {
-        //ImGui::BeginDisabled(GAME_STATE != GAME_STATES::IN_GAME);
+        // ImGui::BeginDisabled(GAME_STATE != GAME_STATES::IN_GAME);
         try {
-            if (ImGui::Checkbox("God Mode", &checkbox[0])) {
-                KryptopzSDK::Bindings::Player::CallMethod("setGodMod", checkbox[0]);
-                KryptopzSDK::Bindings::Player::SetCheatDirect("GOD_MODE", checkbox[0]);
+            // Cheats pendientes de implementar (no seleccionables hasta ser funcionales)
+            ImGui::BeginDisabled( );
+            if (ImGui::Checkbox("God Mode", &ESPRadar::bGodMode)) {
+                KryptopzSDK::Bindings::Player::CallMethod("setGodMod", ESPRadar::bGodMode);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("GOD_MODE", ESPRadar::bGodMode);
+            }
+            if (ImGui::Checkbox("Health Cheat", &ESPRadar::bHealthCheat)) {
+                KryptopzSDK::Bindings::Player::CallMethod("setHealthCheat", ESPRadar::bHealthCheat);
+                KryptopzSDK::Bindings::Player::SetCheatDirect("HEALTH", ESPRadar::bHealthCheat);
             }
             if (ImGui::Checkbox("Ghost Mode", &checkbox[1])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
@@ -46,9 +51,6 @@ inline void RenderPlayer() {
             if (ImGui::Checkbox("Unlimited Endurance", &checkbox[4])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setUnlimitedEndurance", checkbox[4]);
                 KryptopzSDK::Bindings::Player::SetCheatDirect("UNLIMITED_ENDURANCE", checkbox[4]);
-            }
-            if (ImGui::Checkbox("Unlimited Carry", &ESPRadar::bUnlimitedCarry)) {
-                // Now handled in esp_radar.cpp Update loop
             }
             if (ImGui::Checkbox("No Clip", &checkbox[2])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setNoClip", checkbox[2]);
@@ -64,13 +66,25 @@ inline void RenderPlayer() {
             }
             if (ImGui::Button("Admin"))
                 KryptopzSDK::Bindings::Player::CallMethod("setRole", "admin");
+            ImGui::EndDisabled( );
 
-            ImGui::Spacing();
-            ImGui::Separator();
+            if (ImGui::Checkbox("Unlimited Carry", &ESPRadar::bUnlimitedCarry)) {
+                // Now handled in esp_radar.cpp Update loop
+            }
+            if (ImGui::Checkbox("Always Headshot", &ESPRadar::bAlwaysHeadshot)) {
+                // Now handled in esp_radar.cpp Update loop
+            }
+            if (ImGui::Checkbox("Night Vision", &checkbox[5])) {
+                KryptopzSDK::Bindings::Player::CallMethod("setWearingNightVisionGoggles", checkbox[5]);
+            }
+
+            ImGui::Spacing( );
+            ImGui::Separator( );
             ImGui::Text("Visuals & Radar");
             ImGui::Checkbox("Enable HUD Overlay", &ESPRadar::bEnableHUDOverlay);
             ImGui::Checkbox("Show Local Coords", &ESPRadar::bShowLocalCoords);
             ImGui::Checkbox("Show Nearby Players", &ESPRadar::bShowNearbyPlayersList);
+            ImGui::Checkbox("Show Map Players (WorldMap)", &ESPRadar::bShowMapPlayersList);
             ImGui::Checkbox("Show Nearby Zombies", &ESPRadar::bShowNearbyZombiesList);
             ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
             ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
@@ -82,7 +96,7 @@ inline void RenderPlayer() {
         } catch (...) {
             LOG("Error");
         }
-        //ImGui::EndDisabled();
+        // ImGui::EndDisabled();
 
         /*if (ImGui::Checkbox("Ghost Mode", &checkbox[1]))
             KryptopzSDK::Bindings::Player::CallMethod("setGhostMode", checkbox[1]);
@@ -124,42 +138,45 @@ inline void RenderPlayer() {
         if (ImGui::Checkbox("Movables Cheat", &checkbox2[4]))
             KryptopzSDK::Bindings::Player::CallMethod("setMovablesCheat", checkbox2[4]);*/
     }
-    ImGui::EndChild();
+    ImGui::EndChild( );
 
     draw->AddText(Fonts::medium, 15.0f, ImVec2(pos.x + 285, pos.y + 65), ImColor(1.0f, 1.0f, 1.0f, 0.8f), "Other Settings");
-    ImGui::SetCursorPos({ 285, 92 });
-    ImGui::BeginGroup(); {
+    ImGui::SetCursorPos({285, 92});
+    ImGui::BeginGroup( );
+    {
         static int perkIndex = 0;
         const char* selectedPerk = perkFieldList[perkIndex];
-                
+
         // ImGui::Text("GameMode -> %s", GAME_MODE);
         // ImGui::Text("GameDifficulty -> %s", GAME_DIFFICULTY);
-        
+
         /*if (ImGui::Button("Inventory")) {
             KryptopzSDK::Bindings::Player::GetInventoryItems();
         }*/
-        ImGui::SameLine();
+        ImGui::SameLine( );
         /*if (ImGui::Button("Java Debug")) {
             KryptopzSDK::Bindings::Player::JavaDebug();
         }*/
 
         /*if(ImGui::Checkbox("Debug Mode", &SetDebug))
             KryptopzSDK::Bindings::Game::SetDebug(SetDebug);*/
-            
-        ImGui::BeginChild("##LevelUpCombo", ImVec2(180, 43), false, ImGuiWindowFlags_NoScrollbar);
-            ImGui::SetNextItemWidth(60.0f);
-            ImGui::Combo("Level Up Skill", &perkIndex, perkFieldList, IM_ARRAYSIZE(perkFieldList));
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 21);
-        //if (ImGui::ArrowButton("##left", ImGuiDir_Left))
-            //LosePerks(selectedPerk);
-        ImGui::SameLine();
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 21);
-        //if (ImGui::ArrowButton("##right", ImGuiDir_Right))
-            //LevelUpPerks(selectedPerk);
 
-        ImGui::Spacing();
+        ImGui::BeginChild("##LevelUpCombo", ImVec2(180, 43), false, ImGuiWindowFlags_NoScrollbar);
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::BeginDisabled( ); // Level Up no funcional hasta implementar los botones +/-
+        ImGui::Combo("Level Up Skill", &perkIndex, perkFieldList, IM_ARRAYSIZE(perkFieldList));
+        ImGui::EndDisabled( );
+        ImGui::EndChild( );
+        ImGui::SameLine( );
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY( ) + 21);
+        // if (ImGui::ArrowButton("##left", ImGuiDir_Left))
+        // LosePerks(selectedPerk);
+        ImGui::SameLine( );
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY( ) + 21);
+        // if (ImGui::ArrowButton("##right", ImGuiDir_Right))
+        // LevelUpPerks(selectedPerk);
+
+        ImGui::Spacing( );
 
         /*if (ImGui::Combo("Access Level", &combobox, combobox_items, IM_ARRAYSIZE(combobox_items)))
             CallVoidMethodOnPlayer("setAccessLevel", combobox_items);
@@ -178,7 +195,7 @@ inline void RenderPlayer() {
         if (ImGui::Button("Update Location"))
             Location = GetLocation();
         ImGui::Text("Debug Position -> %s - %s - %s", Location.x, Location.y, Location.z);
-        
+
         ImGui::BeginChild("##TorchChild", ImVec2(250, 32), false, ImGuiWindowFlags_NoScrollbar);
             static float sliderTorchDist = 0.06f;
             ImGui::SetNextItemWidth(60.0f);
@@ -187,14 +204,14 @@ inline void RenderPlayer() {
                 const jclass isoPlayerClass = javaGlobals.classes.isoPlayerClass;
                 const jmethodID TorchDistmethodId = javaGlobals.g_jniEnv->GetMethodID(isoPlayerClass, "setMoveSpeed", "(F)V");
                 javaGlobals.g_jniEnv->CallVoidMethod(isoPlayerClass, TorchDistmethodId, sliderTorchDist);
-                
+
                 //mpTorchDistValue = javaGlobals.g_jniEnv->GetFloatField(isoPlayerClass, TorchDistmethodId);
                 //javaGlobals.g_jniEnv->SetFloatField(isoPlayerClass, TorchDistmethodId, static_cast<jfloat>(sliderTorchDist));
             }
         ImGui::EndChild();
         ImGui::Text("Debug Dist -> %.2f", mpTorchDistValue);
 
-        if (ImGui::Checkbox("Toggle Torch Cone", &checkbox2[5])) 
+        if (ImGui::Checkbox("Toggle Torch Cone", &checkbox2[5]))
         {
             const jclass isoPlayerClass = javaGlobals.classes.isoPlayerClass;
             const jfieldID methodId = javaGlobals.g_jniEnv->GetFieldID(isoPlayerClass, "mpTorchCone", "Z");
@@ -210,5 +227,5 @@ inline void RenderPlayer() {
             javaGlobals.g_jniEnv->CallVoidMethod(isoPlayerClass, TorchDistmethodId, 5000);
         }*/
     }
-    ImGui::EndGroup();
+    ImGui::EndGroup( );
 }
