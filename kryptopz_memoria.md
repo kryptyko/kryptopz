@@ -46,4 +46,88 @@ Dado que ahora el entorno JNI es completamente estable y podemos acceder a cualq
 3. **Mejoras del Radar**: Ajustar el zoom, rotación y colores según la distancia o agresividad de la entidad.
 
 ---
-*Documento generado tras la resolución de errores de JNI ClassLoader y el escaneo exitoso del mapa multijugador.*
+
+## 4. Sistema de Versiones de DLL (v0.3.0+)
+
+Para no perder builds anteriores cuando se implementan cambios que puedan romper funcionalidad, el proyecto genera un **snapshot automático** de cada DLL compilada.
+
+### Mecanismo
+- **Post-Build Event** en `Kryptopz.vcxproj` que ejecuta `Client\archive_dll.bat`.
+- Cada build de Release copia la DLL actual a `Build\Release\archive\KryptopzRelease_v{version}_{timestamp}.dll`.
+- El nombre fijo `KryptopzRelease.dll` se mantiene para que el **Injector** siga funcionando sin cambios.
+
+### Restaurar una versión anterior
+```powershell
+# Inyectar una versión archivada específica
+Injector.exe "Client\Build\Release\archive\KryptopzRelease_v0.2.0_20260808_155533.dll"
+```
+
+### Número de versión en el menú
+- `Client/src/sdk/version.hpp` define `KRYPTOPZ_VERSION_STRING`.
+- El menú principal muestra la versión actual automáticamente ("Kryptopz v0.3.0").
+
+---
+
+## 5. Cheat "Always Headshot" (v0.3.0)
+
+Toggle en el menú **Player** que fuerza `IsoPlayer.setCriticalHit(true)` via JNI (cada 50ms en `ESPRadar::Update`).
+
+### Efectos
+1. Todos los golpes son **críticos** (daño ×2 por defecto).
+2. **1/3 de probabilidad de headshot** en zombis (`IsoZombie.Hit`: `isCriticalHit && Rand.NextBool(3)`).
+3. Detalles completos en `f:\memoria\memoria\Mecanica_Headshot_Zombie_PZ.md`.
+
+---
+
+## 6. Coordenadas de Jugadores del Mapa (v0.3.0)
+
+Nueva sección **"Map Players (WorldMapRemotePlayers)"** en el HUD que muestra todos los jugadores conocidos por el mapa (fuente: `WorldMapRemotePlayers.instance.getPlayers()`) con sus coordenadas X/Y, sin límite de distancia del radar.
+
+---
+
+## 7. Cheats Mantenidos en `ESPRadar::Update()` (v0.3.0+)
+
+Ciertos cheats no dependen de un único clic: se **mantienen forzados** cada 50ms dentro de `ESPRadar::Update()` (esp_radar.cpp) mientras el toggle esté activo, lo que los hace resistentes a que el juego/anti-cheat los resetee.
+
+| Toggle (menú Player) | Variable | Implementación en `Update()` | Línea |
+|---|---|---|---|
+| **Unlimited Carry** | `bUnlimitedCarry` | `IsoPlayer.setMaxWeight(999999)` + `ItemContainer.setCapacity(999999)` | esp_radar.cpp:182-204 |
+| **God Mode** | `bGodMode` | `SetCheatDirect("GOD_MODE", true)` (EnumSet bypass) | esp_radar.cpp:207-209 |
+| **Health Cheat** | `bHealthCheat` | `SetCheatDirect("HEALTH", true)` (EnumSet bypass) | esp_radar.cpp:210-212 |
+| **Always Headshot** | `bAlwaysHeadshot` | `IsoPlayer.setCriticalHit(true)` | esp_radar.cpp:215-221 |
+
+> Nota: en la UI, los toggles de God Mode / Health Cheat siguen grisados (`ImGui::BeginDisabled`), pero su lógica JNI ya está implementada y mantenida en el Update loop.
+
+---
+
+## 8. Escaneo de Ítems (pestaña Items)
+
+El escaneo de ítems/ESP vive en la pestaña **"Items"** (`Client/src/gui/windows/items.hpp`), con filtros por categoría (`Melee`, `Firearms`, `Ammo`, `Food`, `Medical`, `Literature`, `Clothing`, `Other`) que mapean a `bFilterMelee`, `bFilterFirearms`, etc. en `esp_radar.hpp`. La lectura de ítems del suelo se hace iterando los `IsoGridSquare` alrededor del jugador (ver `valkur_memoria.md` §5).
+
+---
+
+## 9. Instrucciones de Compilación (MSBuild)
+
+Para compilar la DLL del cliente o la solución completa de manera sencilla (ya sea mediante terminal o por un asistente de IA):
+
+### 1. Ubicación de MSBuild
+Ruta común de MSBuild en este sistema:
+`C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe`
+
+### 2. Comando para compilar únicamente la DLL (`Client`)
+```powershell
+& 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe' Client\Kryptopz.vcxproj /p:Configuration=Release /p:Platform=x64
+```
+
+### 3. Comando para compilar la solución completa (DLL + Injector)
+```powershell
+& 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe' Kryptopz.sln /p:Configuration=Release /p:Platform=x64
+```
+
+### 4. Salida de Compilación
+- **DLL:** `Client\Build\Release\KryptopzRelease.dll`
+- **Injector:** `Injector\Build\Release\Injector.exe`
+
+---
+*Documento actualizado tras incluir la guía rápida de compilación de la DLL y solución.*
+

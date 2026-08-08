@@ -1,0 +1,4 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": ["kryptopz_memoria.md", "valkur_memoria.md"]
+}

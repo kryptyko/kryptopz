@@ -1,5 +1,7 @@
 # Valkur - Project Zomboid ESP/Radar (Memoria Técnica)
 
+> **⚠️ OBSOLETA / SUSTITUIDA**: Esta memoria es histórica. El proyecto fue renombrado de **Valkur** a **Kryptopz** y toda la documentación vigente vive en **`kryptopz_memoria.md`** (raíz del workspace). Consulta [[kryptopz_memoria]] para el estado actual.
+
 ## Resumen del Proyecto
 Valkur es una DLL desarrollada en C++ diseñada para inyectarse en **Project Zomboid**. Su objetivo principal es extraer información del estado del juego en tiempo real utilizando **JNI (Java Native Interface)** y mostrar un overlay gráfico (ESP/Radar) usando **OpenGL** e **ImGui**.
 
