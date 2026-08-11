@@ -18,6 +18,8 @@ java.lang.Thread.currentThread() -> getContextClassLoader() -> loadClass("zombie
 ```
 Esto garantizó acceso total a la estructura interna del juego.
 
+> 📌 Detalle técnico completo en el vault → `F:\memoria\memoria\JNI_ClassLoader_y_Extraccion_Entidades_PZ.md`
+
 ---
 
 ## 2. Extracción de Entidades (Zombies y Jugadores)
@@ -68,14 +70,22 @@ Injector.exe "Client\Build\Release\archive\KryptopzRelease_v0.2.0_20260808_15553
 
 ---
 
-## 5. Cheat "Always Headshot" (v0.3.0)
+## 5. Cheat "Always Headshot" (v0.3.0+)
 
-Toggle en el menú **Player** que fuerza `IsoPlayer.setCriticalHit(true)` via JNI (cada 50ms en `ESPRadar::Update`).
+Toggle en el menú **Player** que fuerza `IsoPlayer.setCriticalHit(true/false)` vía JNI cada 50ms en `ESPRadar::Update`, con **probabilidad configurable**:
+
+- **Slider "Headshot Chance"** (`fAlwaysHeadshotChance`, 0–100%) controla la probabilidad de que el golpe sea **crítico**. Con 100% = comportamiento original (todo crítico); con 50% la mitad de los golpes son críticos; con 0% no se fuerza ningún crítico.
+- El roll se hace con `std::mt19937` estático + `uniform_int_distribution(0,99)` (esp_radar.cpp, bloque `bAlwaysHeadshot`).
+- **Probabilidad por golpe (fix stutter)**: escribir `setCriticalHit` cada 50ms durante el swing hacía "parpadear" el flag y el juego lee `isCriticalHit` varias veces por golpe (velocidad de combate ×1.1 CombatManager:3384, derribo IsoPlayer:4139/4142, closeKill CombatManager:878, paquete CombatManager:1218) → la animación del golpe se reiniciaba (se veía como "varios golpes"). Ahora el flag solo se escribe en los bordes del swing usando `isPerformingAttackAnimation()` (sig `()Z`): en idle se tira y se aplica, al iniciar el swing se reaplica una vez, y **durante el swing no se escribe**.
+- Se persiste en el `.cfg`.
 
 ### Efectos
-1. Todos los golpes son **críticos** (daño ×2 por defecto).
-2. **1/3 de probabilidad de headshot** en zombis (`IsoZombie.Hit`: `isCriticalHit && Rand.NextBool(3)`).
-3. Detalles completos en `f:\memoria\memoria\Mecanica_Headshot_Zombie_PZ.md`.
+1. Golpes **críticos** con probabilidad `fAlwaysHeadshotChance` (daño ×2 por defecto).
+2. **1/3 de probabilidad de headshot** en zombis (`IsoZombie.Hit`: `isCriticalHit && Rand.NextBool(3)`), más ~1/7 base siempre.
+3. Headshot real resultante ≈ `chance/100 × 33% + 14%`.
+4. Detalles completos en `f:\memoria\memoria\Mecanica_Headshot_Zombie_PZ.md`.
+
+> 📌 Nota del vault → [[Mecanica_Headshot_Zombie_PZ]]
 
 ---
 
@@ -129,5 +139,425 @@ Ruta común de MSBuild en este sistema:
 - **Injector:** `Injector\Build\Release\Injector.exe`
 
 ---
-*Documento actualizado tras incluir la guía rápida de compilación de la DLL y solución.*
+
+## 10. Proyección Mundo→Pantalla del ESP (v0.3.0+, fix zoom)
+
+Las cajas ESP (zombies/items/players) se desalineaban al hacer zoom con la rueda del ratón. **Causa**: el código viejo anclaba las cajas a `screenCenter` (asumía jugador en el centro) y multiplicaba por `Core.getZoom` en vez de dividir.
+
+**Fórmula correcta** (derivada del source descompilado en `valkur_source/zombie/`):
+
+```
+wx = (ex - ey) * 64.0f - g_CameraOffX          // 64 = 32 * tileScale(2)
+wy = (ex + ey) * 32.0f - (ez - screenZ) * 192.0f - g_CameraOffY
+winX = wx / fZoomFactor * fESPScreenScale
+winY = wy / fZoomFactor * fESPScreenScale
+```
+
+- `g_CameraOffX/Y` se capturan en `ESPRadar::Update()` desde `IsoCamera.getOffX()/getOffY()` (estáticos, sig `()F`). Usar `env->functions->CallStaticFloatMethod` (el jni.h local no tiene el wrapper).
+- `fESPScreenScale` = slider **"ESP Calibrate"** (0.5–2.0) en Player → Visuals & Radar, para calibrar en vivo (se espera 1.0).
+- Key: `AimingReticle.getX() = getXA() * Core.getZoom` → window px = world px ÷ zoom.
+- Detalles completos en el vault: `Proyeccion_ESP_Camara_PZ.md`.
+- Fuente descompilada del juego disponible en `valkur_source/zombie/`.
+
+---
+
+## 11. Config Persistente y Modo Desarrollador (v0.3.0+)
+
+### Configuración persistente (`config_store.hpp`)
+Nuevo header `Client/src/sdk/config_store.hpp` que guarda la configuración en **`kryptopz_config.cfg`** junto al DLL (patrón `GetModuleHandleExA` como la licencia, formato `key=value`).
+
+- **`KryptopzConfig::Load()`** se llama en `OnProcessAttach` (tras la licencia).
+- **`KryptopzConfig::Save()`** se llama en `OnProcessDetach`.
+- Persiste: toggles de ítems + filtros, cheats (`bUnlimitedCarry`, `bGodMode`, `bHealthCheat`, `bAlwaysHeadshot`), visuales (radar/ESP/distancias/opacidad/calibrate) y el HUD.
+- `Load()` solo sobreescribe claves presentes → tolerante a archivos incompletos/corruptos.
+
+### Defaults cambiados
+- `bEnableItems = false` → **Item ESP apagado por defecto** (antes `true`).
+- `bEnableHUDOverlay = false` → HUD de debug oculto por defecto.
+- Ambos se recuerdan en el `.cfg` entre sesiones.
+
+### Modo Desarrollador (`g_DevMode`)
+- Variable `ESPRadar::g_DevMode` (en `esp_radar.hpp`), por defecto `false`.
+- **Combo secreto `Ctrl + Shift + F9`** en `WndProc` (hooks.cpp) lo alterna; al activarlo fuerza `bEnableHUDOverlay = true`.
+- **Efectos**:
+  1. `RenderOverlay()` (esp_radar.cpp) solo dibuja el HUD si `g_DevMode && bEnableHUDOverlay`.
+  2. Los checkboxes HUD/debug (HUD Overlay, Local Coords, Nearby Players/Map Players/Zombies, JNI Debug) en `player.hpp` solo se muestran con `g_DevMode`.
+  3. `RenderDebugWindow()` (gui.cpp) se renderiza cuando `g_DevMode` está activo (resucita el flag muerto `DebugWindow`).
+- `g_DevMode` también se persiste en el `.cfg` (sección `[Developer]`).
+
+> 📌 Detalle técnico completo en el vault → [[Config_Persistente_y_Modo_Desarrollador_Kryptopz]]
+
+---
+
+## 12. Ventana Flotante "Nearby Items" (v0.3.0+)
+
+Checkbox **"Nearby Items (Floating)"** en la pestaña **Items** (`items.hpp`) → `ESPRadar::bShowItemsWindow`.
+
+### Comportamiento
+- Muestra una **ventana flotante transparente/hueca** (`ImGuiWindowFlags_NoBackground | NoDecoration | AlwaysAutoResize | NoFocusOnAppearing | NoNav`) anclada arriba-derecha (arrastrable), renderizada siempre que la DLL esté activa (se llama en `Menu::Render()` tras `RenderOverlay()`, independiente de `bShowMenu`).
+- Lista los ítems cercanos como texto `- <nombre> (<dist>)m` en una **tabla de 2 columnas** (`ImGui::BeginTable`) para no ser voluminosa, leyendo `g_ContainerItems` (con mutex).
+- **Respeta los checkboxes de categoría**: el escaneo ya filtra con `IsCategoryEnabled()` (esp_radar.cpp:953) antes de llenar `g_ContainerItems`, así que la ventana muestra exactamente lo tildado (Ammo, Food, Melee, Firearm, etc.). La actualización al cambiar un filtro se refleja en el siguiente ciclo (escaneo 1 vez/seg).
+- El escaneo se activa si `bEnableItems || bShowItemsWindow` (esp_radar.cpp:752) → la ventana funciona aunque las cajas ESP estén apagadas.
+- `bShowItemsWindow` se persiste en el `.cfg`.
+
+### Click-through con grip de arrastre (v0.3.0+, fix "no puedo hacer clic al juego")
+La ventana vieja capturaba el ratón en **todo** su área → `io.WantCaptureMouse` se activaba al pasar/clic sobre ella → `hooks.cpp:88-93` bloqueaba los clics hacia el juego (no podías atacar/caminar si la lista era grande). Solución con el mismo patrón del radar (`SetWindowHitTestHole`, esp_radar.cpp:1376):
+
+- **Hit-test hole en modo compacto**: `SetWindowHitTestHole()` (esp_radar.cpp:1861-1866) cubre el cuerpo (la lista) → clics y scroll pasan al juego; `WantCaptureMouse` deja de activarse ahí.
+- **Grip de arrastre (cuadrito "≡")**: pequeño rectángulo ~`gripSize` (16px) en la esquina superior izquierda con 3 líneas (`AddRectFilled` + `AddLine`), dibujado con `InvisibleButton`:
+  - **Arrastrar**: `IsItemActive() && IsMouseDragging()` → `SetWindowPos(win->Pos + MouseDelta)` (esp_radar.cpp:1890-1894).
+  - **Doble clic** (`IsItemHovered() && IsMouseDoubleClicked`): alterna `bItemsWindowExpanded` (lista compacta ↔ completa). Fix v0.3.2: el doble clic NO se anida dentro del `if (InvisibleButton(...))` porque `InvisibleButton` retorna `true` en el frame del *release*, mientras que `IsMouseDoubleClicked` solo es `true` en el frame del *press* del 2º clic.
+- **Maximizar/Restaurar** (`bItemsWindowExpanded`, default `false`):
+  - **Compacto**: primeros **8** items + aviso `+N mas (doble clic en el grip para expandir)`.
+  - **Expandido**: todos los items con scroll interno — se quitan `NoScrollbar/NoScrollWithMouse` y se aplica `SetNextWindowSizeConstraints` (máx. 50% ancho / 80% alto del viewport) para que el scroll funcione; en este modo **no** se aplica el hole (necesitas scroll sobre la lista).
+- `bItemsWindowExpanded` se persiste en el `.cfg`.
+
+### Item Filter por categoría (v0.3.4)
+Sección **"Item Filter por Categoria"** en la pestaña Items (`items.hpp`): el whitelist ahora es **por categoría**, no global.
+
+- `ESPRadar::g_CategoryWhitelist` = `unordered_map<string, vector<string>>` (clave = categoría canónica: `Melee`, `Firearm`, `Ammo`, `Food`, `FirstAid`, `Literature`, `Clothing`, `Other`).
+- `NormalizeCategory(cat)` (esp_radar.hpp) normaliza la categoría del juego a las 8 canónicas (todo lo desconocido → `Other`); `IsCategoryEnabled()` lo reutiliza.
+- `IsItemWhitelisted(category, fullType, name)`: categoría vacía, sin entrada en el map o lista vacía → **mostrar todo de esa categoría**. Con patrones → debe matchear al menos uno (case-insensitive, contra `fullType`+nombre).
+- Aplica a la **ventana Nearby Items** **y** a las **cajas ESP** del suelo (filtra en el escaneo, una sola vez, en ambos bloques: suelo y contenedores).
+- Se añadió `getFullType()` al escaneo (esp_radar.cpp) guardándolo en `TargetEntity.fullType` y `ContainerItemData.fullType`.
+- **UI (items.hpp)**: categorías en **2 columnas** (4 filas); editor con **combo selector de categorías activas** (solo las de toggle ON) + input "Agregar"/"Limpiar"/`x` por patrón. Todo el contenido en `BeginChild("##ItemsChild", {280,250}, AlwaysVerticalScrollbar)` → el selector ya no se corta al activar "Enable Item ESP".
+- **No requiere enumerar el catálogo**: se puede obtener todo el catálogo del juego vía `ScriptManager.instance.getAllItems()` (`zombie/scripting/objects/Item.getFullName()` = `Base.CarpentryBook1`), pero el whitelist por substring no lo necesita.
+- `ItemWhitelist_<Cat>=pat1;pat2;...` se persiste en el `.cfg`. La clave vieja `ItemWhitelist=` (global, v0.3.3) se ignora en carga (no migra).
+
+### Archivos
+- `esp_radar.hpp`: `g_CategoryWhitelist` + `NormalizeCategory` + helper `IsItemWhitelisted` + declaración `RenderItemsWindow()`.
+- `esp_radar.cpp`: gate del escaneo + captura `getFullType` + filtro whitelist por categoría + implementación `RenderItemsWindow()` (hole + grip + expandir/colapsar).
+- `items.hpp`: categorías 2 col + combo editor por categoría + child con scroll.
+- `menu.cpp`: llamada en `Menu::Render()`.
+- `config_store.hpp`: persistencia `ItemWhitelist_<Cat>`.
+
+---
+
+## 13. Barra de Vida en el ESP (v0.3.1)
+
+Checkbox **"ESP Health"** en la sección Visuals de **Player** (`player.hpp`) → `ESPRadar::bESPShowHealth` (default `true`).
+
+### Lectura (JNI)
+- `getHealth()` existe en `IsoGameCharacter` (heredado por `IsoZombie` e `IsoPlayer`), firma `()F` (fuente: `zombie/characters/IsoGameCharacter.java:3581`).
+- Se añadió `zGetHealth`/`pGetHealth` en los **4 bloques de escaneo** de `esp_radar.cpp` (zombieList, objectList `Set`, `IDToZombieMap`, `IDToPlayerMap`), obteniendo el methodID una sola vez fuera del loop y guardando el resultado en `ent.health` (`TargetEntity.health` ya existía pero estaba sin usar).
+
+### Renderizado
+- En `RenderESP()` (esp_radar.cpp), bajo cada caja (arriba, `boxMin.y - 5`), se dibuja una **barra de 3px** rojo→verde (`ImColor::HSV(ratio*0.33, 0.85, 0.95)`) con fondo oscuro, solo si `bESPShowHealth && !ent.isItem`.
+
+### Normalización (las escalas difieren)
+| Entidad | Escala de `getHealth()` | Fórmula |
+|---|---|---|
+| **Player** | 0–100 (confirmado: `ParameterPlayerHealth.java:18`) | `health / 100` |
+| **Zombie** | 0.5–3.8 según toughness (`IsoZombie.java:4501-4514`) | `health / fZombieMaxHealth` |
+
+- **Slider "Zombie Max HP"** (`fZombieMaxHealth`, default `3.8`, rango 1–10) en la sección ESP de `player.hpp`. No existe `getMaxHealth()` en las clases de personaje.
+- Ambos se persisten en el `.cfg` (`bESPShowHealth`, `fZombieMaxHealth`).
+
+### Archivos
+- `esp_radar.hpp`: `fZombieMaxHealth` junto a `bESPShowHealth`.
+- `esp_radar.cpp`: `GetMethodID("getHealth")` + `CallFloatMethod` en los 4 loops de escaneo; barra en `RenderESP()`.
+- `player.hpp`: checkbox "ESP Health" + slider "Zombie Max HP".
+- `config_store.hpp`: persistencia.
+
+> 📌 Detalle técnico completo en el vault → [[ESP_Barra_Vida_Kryptopz]]
+
+---
+*Documento actualizado tras añadir la barra de vida del ESP (zombies + players).*
+
+---
+*Documento actualizado tras la implementación de config persistente y modo desarrollador.*
+
+---
+
+## 14. Vision 360 (v0.3.0+)
+
+Checkbox **"Vision 360"** en la sección Player (`player.hpp`) → `ESPRadar::bVision360` (default `false`). Fuerza el cono de visión del jugador local a **360°** (visión circular completa), sin convertir el juego en wallhack: las paredes siguen ocultando lo que hay detrás (la oclusión por objetos se mantiene en `VisibilityPolygon2.calculateVisibilityPolygonNew`).
+
+### Cómo funciona (palanca sobre `wornItemsVisionModifier`)
+- El cono se calcula en `LightingJNI.calculateVisionCone()` (LightingJNI.java:496): base 144° a pie / 324° en vehículo, con reducciones (fatiga, borrachera, pánico, oscuridad, interior), clamp intermedio [18,180], bonos de traits, luego `cone *= getWornItemsVisionMultiplier()` (línea 562) y clamp final **[18, 360]** (línea 563).
+- `getWornItemsVisionMultiplier() = 1.0 / getWornItemsVisionModifier()` (IsoGameCharacter.java:15862). El campo `wornItemsVisionModifier` (privado, línea 710, default 1.0) **solo se recalcula** en `updateWornItemsVisionModifier()` (15831), invocado únicamente desde `OnClothingUpdated()` (16191) → el juego casi nunca lo resetea.
+- **No existe setter público** → se escribe el campo con `SetFloatField` (JNI accede a campos privados). Con valor `0.001f` el multiplicador es ~1000 y cualquier cono (mínimo 18) → 18×1000 → clamp a 360.
+
+### Implementación (Opción B: hook en el hilo Java)
+- `ApplyVision360(JNIEnv*)` en `esp_radar.cpp` se llama **cada frame** desde `hkWglSwapBuffers` (hook_opengl.cpp), que corre en el hilo principal Java de render (LWJGL) → robusto aunque el juego resetee el campo.
+- Cachea `jclass`/`jfieldID`/`jmethodID` como **global refs** (`s_isoPlayerClass`, `s_isoGameCharClass`, `s_visionField`, etc.) para no hacer `FindClass` cada frame.
+- **Early-exit**: si `bVision360 == false` y nunca estuvo activo, no hace JNI (sin overhead por frame).
+- **Transición OFF**: si estuvo activo y se desactiva, llama `updateWornItemsVisionModifier()` una vez para restaurar el valor real según la ropa equipada (evita que la visión 360 quede "pegada").
+- Se persiste en el `.cfg` (`bVision360`).
+
+### Efectos secundarios (inherentes a la palanca)
+El campo también lo lee el jugador local en:
+- `CombatManager.java:2814` (penalidad de precisión de armas de fuego, `firearmHeadGearEffect`) → con 0.001 la precisión de fuego sube muchísimo (bonus).
+- `IsoPlayer.java:8758-8762` (heurística de luz/linterna nocturna) → umbral cambia, impacto menor.
+- Los zombies usan su **propio** modificador (`this.getWornItemsVisionModifier()`), no el del jugador → **no afectados**.
+
+### Archivos
+- `esp_radar.hpp`: flag `bVision360` + declaración `ApplyVision360(JNIEnv*)`.
+- `esp_radar.cpp`: implementación `ApplyVision360()` (cache global refs + transición ON/OFF).
+- `hook_opengl.cpp`: llamada por frame en `hkWglSwapBuffers` (obtiene `JNIEnv` vía `pJVM->GetEnv`/`AttachCurrentThread`).
+- `player.hpp`: checkbox "Vision 360".
+- `config_store.hpp`: persistencia.
+
+> 📌 Detalle técnico completo en el vault → [[Vision_360_PZ]]
+
+---
+
+## 15. Radar Isométrico y Brújula en Pantalla (v0.3.0+)
+
+Dos toggles en la sección **Visuals & Radar** de **Player** (`player.hpp`) para poder dar instrucciones de dirección a compañeros ("están al norte"):
+
+- **"Radar Isometrico"** → `ESPRadar::bRadarIsometric` (default `false`).
+- **"Brujula en Pantalla"** → `ESPRadar::bScreenCompass` (default `false`).
+
+Ambos se persisten en el `.cfg`.
+
+### Contexto
+El radar viejo era **top-down** (`rx = dx·scale`, `ry = dy·scale` → norte = arriba), pero el juego usa proyección **isométrica**: `+X` = este, `+Y` = sur (norte = `-Y`), y en pantalla el norte cae **arriba-derecha** (diagonal ~45°). La cámara de PZ **no rota** (solo zoom), así que la relación mundo↔pantalla es fija.
+
+### Radar Isométrico (`RenderRadar`)
+- Mapeo de entidades con la misma proyección del juego:
+  ```
+  rx = (dx - dy) * fRadarScale;
+  ry = (dx + dy) * (fRadarScale * 0.5f);   // proporcion 2:1 del juego
+  ```
+- El crosshair central **no** usa diagonales a 45°: los ejes pasan por las etiquetas de la brújula usando las direcciones iso `kX=0.894, kY=0.447` (eje E-O por `(±kX,±kY)`, eje N-S por `(±kX,∓kY)`).
+- Brújula N/E/S/O dibujada en el borde del círculo en sus posiciones iso: N = `(0.894r, -0.447r)`, E = `(0.894r, 0.447r)`, S = `(-0.894r, 0.447r)`, O = `(-0.894r, -0.447r)`. Con el toggle apagado se conserva el comportamiento original (norte arriba).
+
+### Regla de distancia en metros (`RenderRadar`)
+- Ticks graduados en **los 4 cuadrantes** (ambos sentidos de cada eje): horizontal/vertical en top-down, los dos ejes diagonales en iso.
+- **Sin etiquetas por tick**: para no contaminar el radar, los ticks son solo líneas.
+- **Texto único con el valor del tick**: `"1 tick = %dm"` (p.ej. `"1 tick = 5m"`) **anclado a la etiqueta N** de la brújula, desplazado ~24px hacia el centro con fondo oscuro redondeado (`AddRectFilled`). Se actualiza solo al cambiar "Radar Zoom" (depende de `paso`).
+- Conversión: `px = t * fRadarScale` → la marca a `t·scale` px del centro representa `t` tiles (≈ `t` metros en PZ).
+- **Paso adaptativo**: `paso = 5; while (paso·scale < 14px) paso *= 2` (evita amontonamiento a zoom bajo). Los ticks llegan hasta `radius - 20`.
+- Los ticks iso son perpendiculares a cada eje diagonal (`perp = (±kY, ±kX)`), no horizontales/verticales.
+
+### Brújula en Pantalla (`RenderScreenCompass`, función nueva)
+- Proyecta los 4 puntos cardinales alrededor del jugador local (D ≈ 10 tiles) con la **misma fórmula del ESP** (`RenderESP`, esp_radar.cpp):
+  ```
+  wx = ((px+dx) - (py+dy)) * 64 - g_CameraOffX;
+  wy = ((px+dx) + (py+dy)) * 32 - (ez - pz) * 192 - g_CameraOffY;
+  pos = ImVec2(wx * invZoom, wy * invZoom);   // invZoom = (1/fZoomFactor) * fESPScreenScale
+  ```
+- Dibuja etiquetas N/E/S/O (fondo circular + borde + texto) **ancladas al mundo** en el draw list de fondo. Se llama desde `Menu::Render()` (menu.cpp) tras `RenderESP()`, solo si `bScreenCompass` y `localPosCopy.valid`.
+
+### Grip "≡" y colapso (v0.3.2)
+- El radar **no tiene barra de títulos** (`ImGuiWindowFlags_NoTitleBar`). Un **grip "≡"** en la esquina superior izquierda (mismo patrón que la ventana de items): **arrastrar** mueve el radar, **doble clic** alterna `ESPRadar::bRadarMinimized` (default `false`, persistido).
+- **Colapsado**: barrita ~`gripSize + 8` px con solo el grip (arrastrable, doble clic expande). Sin hit-test hole.
+- **Expandido**: restaura el tamaño previo (`static s_restoredSize` capturado con `FindWindowByName("2D Radar")` al colapsar; `SetNextWindowSize(..., Always)` una sola vez). El resize manual no se pisa (solo `FirstUseEver` 220×240). Hole ajustado desde `(gripSize,0)` dejando interactivos grip (arriba-izq) y resize (abajo-der). Centro del círculo sin offset de título (`contentTop = winPos.y`).
+- **Fix doble clic (compartido con items)**: `IsItemHovered() && IsMouseDoubleClicked()` — no anidado en `InvisibleButton` (release ≠ press del 2º clic).
+
+### Archivos
+- `esp_radar.hpp`: flags `bRadarIsometric`, `bScreenCompass`, `bRadarMinimized` + declaración `RenderScreenCompass()`.
+- `esp_radar.cpp`: `RenderRadar()` (mapeo iso + crosshair 45° + brújula del radar + grip/colapso) y `RenderScreenCompass()` (nueva).
+- `menu.cpp`: llamada a `RenderScreenCompass()` tras `RenderESP()`.
+- `player.hpp`: checkboxes "Radar Isometrico" y "Brujula en Pantalla".
+- `config_store.hpp`: persistencia (incluye `bRadarMinimized`).
+
+> 📌 Detalle técnico completo en el vault → [[Radar_2D_y_Brujula_Kryptopz]]
+
+---
+
+## 16. Always Hit (v0.3.0+)
+
+Checkbox **"Always Hit"** en la sección Player (`player.hpp`) → `ESPRadar::bAlwaysHit` (default `false`). Todo ataque (melee + armas de fuego) que ya tenga un target en el `hitInfoList` acierta **siempre** (chance forzada al máximo). No "inventa" hits: si no hay nadie en el cono/raycast, no hay target.
+
+### Cómo funciona (bypass de `alwaysHitTarget` debug-only sin `Core.debug`)
+- En `CombatManager.attackCollisionCheck()` (CombatManager.java:2425-2432), para cada `hitInfo` se calcula `hitInfo.chance` y luego:
+  ```java
+  if (DebugOptions.instance.character.debug.alwaysHitTarget.getValue())
+      hitInfo.chance = MAXIMUM_TO_HIT_CHANCE;
+  ```
+- `alwaysHitTarget` es un `BooleanDebugOption` **debugOnly** → `getValue()` retorna `getDefaultValue()` si `!Core.debug` (BooleanDebugOption.java:29-31). **No hay setter público**, así que se escribe el campo protegido `defaultValue` (heredado de `BooleanConfigOption`) con `SetBooleanField`.
+- **Clave**: NO se toca `Core.debug` → no se setea el bit `2048 (isDebugMode)` de `NetworkPlayerVariables` → el servidor no detecta modo debug (a diferencia del plan original que rompía `AntiCheatPower`).
+
+### Implementación
+- `ApplyAlwaysHit(JNIEnv*)` en `esp_radar.cpp`, llamada **cada frame** desde `hkWglSwapBuffers` (hook_opengl.cpp, hilo principal Java de render), mismo patrón que `ApplyVision360` (cache de global refs + early-exit si apagado y nunca activo).
+- Cadena JNI resuelta una vez (global refs): `DebugOptions.instance → character → debug → alwaysHitTarget` → `SetBooleanField(defaultValue)`.
+- ON → `defaultValue = true`; OFF → `defaultValue = false`.
+- **Readback**: tras escribir, llama `getValue()` del objeto `alwaysHitTarget` y guarda el resultado en `g_JNIDebug.alwaysHitActive` (HUD de debug con `Ctrl+Shift+F9`).
+- Se persiste en el `.cfg` (`bAlwaysHit`).
+
+### Verificación en HUD de debug (Ctrl+Shift+F9)
+- Toggle "Always Hit" ON → línea `Always Hit: OK (getValue = true)` en verde (confirma que `CombatManager` lee el flag activo).
+- ON pero readback falla → `FAIL (getValue = false)` en rojo (la cadena JNI no resolvió o el campo no aplica).
+- OFF → `Always Hit: OFF`.
+- Además, el retículo de puntería muestra `hitInfo.chance = MAXIMUM_TO_HIT_CHANCE` (CombatManager.java:2430/3566) → apunta a un zombie con el toggle ON y el % debe quedar en el máximo constante.
+
+### Seguridad en multijugador
+- El cliente decide todo; el servidor valida solo distancia 2D ≤ rango+5, munición, cadencia y daño ≤ 100 (no valida línea de fuego ni ángulo).
+- `PlayerHitZombiePacket` solo serializa `WeaponHit{damage, range, hitForce, hitDirX/Y, hitHead, hitLegs}` + `Fall` → el servidor nunca ve `chance`.
+- `AttackCollisionCheckPacket.hitCount` = `hitInfoList.size()` → no cambia; `AttackRateChecker` (cadencia) usa `hitCount` → inalterado.
+- Riesgo residual: un admin humano puede notar que nunca se falla (no hay detección automática).
+
+### Archivos
+- `esp_radar.hpp`: flag `bAlwaysHit` + declaración `ApplyAlwaysHit(JNIEnv*)`.
+- `esp_radar.cpp`: implementación `ApplyAlwaysHit()` (cache global refs).
+- `hook_opengl.cpp`: llamada por frame junto a `ApplyVision360`.
+- `player.hpp`: checkbox "Always Hit".
+- `config_store.hpp`: persistencia.
+
+> 📌 Detalle técnico completo (incluye flujo de disparo hit-scan) en el vault → [[Sistema_Disparo_y_Balistica_PZ]]
+
+---
+## Nota: PoC "Ghost Vehicle" (fallido y revertido)
+
+Se intentó un cheat de vehículo fantasma (atravesar paredes) vía `Bullet.setVehicleStatic`/`teleportVehicle` desde el hilo ESPRadar (tecla Ctrl+Shift+F6). **No funcionó** y se revirtió (sin rastro en código, DLL ni memoria). Causas raíz y caminos correctos documentados en el vault → [[Ghost_Vehicle_Fisica_Vehiculos_PZ]].
+
+---
+
+## 17. Sistema de Licencias y Activación en el Injector (v0.3.0+)
+
+Licencia **offline** HWID+RSA-2048 con expiración (7/15/30 días). El flujo de compra-venta se simplificó: la **activación ocurre en el Injector**, no en el juego.
+
+### Estrategia (hard gate, no soft gate)
+- Se descartó el **soft-gate** (licencia validada solo en menú): los toggles son `inline bool` globales en memoria y un atacante con `WriteProcessMemory` podría reactivarlos o parchear el `if (!g_LicenseValid)`.
+- La DLL **mantiene el hard gate intacto** en `OnProcessAttach` (`dllmain.cpp`): si la licencia es inválida → `MessageBox` + `FreeLibraryAndExitThread` (nunca se inicializan hooks ni quedan toggles accesibles).
+- La DLL **revalida** en attach como segunda línea de defensa (el Injector no es imprescindible: el comprador podría inyectar la DLL por otra vía).
+
+### Flujo en `Injector.exe` (requiere admin, manifest `RequireAdministrator`)
+1. Calcula y muestra el **HWID** (también lo escribe en `%APPDATA%\Kryptopz\hwid.txt`).
+2. Si `License::Validate()` ≠ `VALID` → menú interactivo:
+   - `[1]` Copiar HWID al portapapeles (`CopyToClipboard`, CF_UNICODETEXT, UTF-8→UTF-16).
+   - `[2]` Pegar licencia desde el portapapeles (`GetClipboardText`).
+   - `[3]` Cargar `license.lic` (drag&drop, ruta escrita, o Enter → auto-scan en `APPDATA\Kryptopz`, carpeta del exe, Downloads, Desktop).
+   - `[4]` Salir.
+3. `WriteLicenseFile()` valida las 2 líneas (payload+firma) con `ValidateText()` y guarda en `%APPDATA%\Kryptopz\license.lic`.
+4. Solo tras activar (o si ya había licencia válida) entra al loop de búsqueda/inyección de `ProjectZomboid64.exe`.
+
+### Compartición de código (Client e Injector)
+- El Injector compila los **mismos** fuentes del license (`../Client/src/sdk/license/{hwid,license}.{hpp,cpp}` + `public_key.hpp`) → HWID/validación idénticos.
+- Para `/EHs-c-` (sin excepciones) del Injector: `ParsePayload` usa `std::from_chars` (no `std::stoll`+`try/catch`) y se extrajo `ValidateText(payload, sigB64)` compartida por `Validate()` y `WriteLicenseFile()`.
+- El anti-rollback (`LastSeenEpoch` en `HKCU\Software\Kryptopz`) lo escribe solo la DLL.
+
+### Generación de licencias (ventas)
+```powershell
+.\tools\license\new-key.ps1                                  # una vez: par RSA-2048
+.\tools\license\gen_license.ps1 -Hwid <HWID_64hex> -Days 30  # por venta
+```
+El comprador copia su HWID (opción `[1]`), el vendedor genera el `license.lic` y se lo envía (pegar con `[2]` o arrastrar en `[3]`).
+
+> 📌 Detalle completo en el vault → [[Sistema_Licencias_Kryptopz]] y [[Proceso_Venta_Licencias_Kryptopz]]
+
+---
+
+## 18. Zoom Máximo Ampliado "Max Zoom" (v0.3.5)
+
+Checkbox **"Max Zoom"** en Player → Visuals & Radar (`ESPRadar::bMaxZoom`, default `false`) + slider **"Max Zoom Limit"** (`ESPRadar::fMaxZoomLimit`, 2.5–4.0x, default 3.0). Amplía el tope de zoom del juego (2.5x por defecto) a un máximo configurable.
+
+### Cómo funciona (override del array `MultiTextureFBO2.zoomLevels`)
+- El zoom lo controla el array `zoomLevels` (float[], privado, MultiTextureFBO2.java:28). La rueda (`doZoomScroll → getNextZoom`) **solo navega los niveles de ese array** y `getMaxZoom() = zoomLevels[0]` → insertar el nuevo tope como primer elemento amplía el máximo real.
+- `ApplyMaxZoom(JNIEnv*)` (esp_radar.cpp) se llama **cada frame** desde `hkWglSwapBuffers` (patrón `ApplyVision360`/`ApplyAlwaysHit`). Re-aplica porque el juego **resetea** `zoomLevels` en `setupMultiFBO()` (carga de partida) y `setScreenSize()` (cambio de resolución).
+- ON → `SetObjectField(zoomLevels, {fMaxZoomLimit, 2.5, ..., 0.25})` + `SetFloatField(zoomedOutLevel, fMaxZoomLimit)`. OFF → restaura una copia del array original (guardada en `std::vector`).
+- **jni.h local recortado**: `NewFloatArray`/`SetFloatArrayRegion`/`GetFloatArrayRegion`/`SetObjectField`/`GetArrayLength` no existen como wrappers → se invocan vía `env->functions->...` (patrón `CallStaticFloatMethod`).
+
+### Efectos
+- El scroll llega hasta `fMaxZoomLimit`; el auto-zoom de vehículo (`getMaxZoom()`) también lo respeta.
+- **ESP compatible**: `fZoomFactor` (clamp `zoom < 5.0f`) acepta el nuevo tope; la proyección divide por `fZoomFactor`.
+- **Costo GPU**: FBO interno escala con `displayZoom` → a 4.0x ≈ 1.6× el de 2.5x (mecanismo nativo).
+
+### Fix "zoom clavado al mover el slider" (v0.3.6)
+- **Síntoma**: al inyectar fresco con un max (p.ej. 3.8) la rueda sube/baja bien, pero al **mover el slider** de Max Zoom Limit el zoom quedaba clavado en ambos sentidos.
+- **Causa**: `getNextZoom` navega con igualdad exacta `targetZoom == zoomLevels[i]`. Al reconstruir el array por cambio de slider, el nivel actual (el tope anterior) quedaba fuera del nuevo array → sin match en ninguna dirección.
+- **Fix en `ApplyMaxZoom`** (cachea también `targetZoom` `float[4]`):
+  1. Al reconstruir: si `targetZoom[0]` está entre 2.5 y el nuevo max, se inserta tras el tope (`{nuevoMax, curTarget, 2.5, ...}`) → subir va al nuevo tope, bajar a 2.5.
+  2. ON cada frame: si `targetZoom[0] > fMaxZoomLimit` → clamp al nuevo max.
+  3. OFF: si `targetZoom[0] > 2.5` → clamp al max original.
+  Acceso vía `env->functions->GetObjectField`/`GetFloatArrayRegion`/`SetFloatArrayRegion` (índice 0).
+
+### Archivos
+- `esp_radar.hpp`: `bMaxZoom` + `fMaxZoomLimit` + declaración.
+- `esp_radar.cpp`: `ApplyMaxZoom()` (cache global refs + `env->functions->` + sync `targetZoom`).
+- `hook_opengl.cpp`: llamada por frame junto a `ApplyVision360`/`ApplyAlwaysHit`.
+- `player.hpp`: checkbox + slider.
+- `config_store.hpp`: persistencia.
+
+> 📌 Detalle técnico completo en el vault → [[Zoom_Maximo_Ampliado_Kryptopz]]
+
+---
+
+## 19. Zombies Ignore (no daño, sin godmode/ghostmode) (v0.3.7+)
+
+Checkbox **"Zombies Ignore"** en la sección Player (`player.hpp`) → `ESPRadar::bZombiesDontAttack` (default `false`). Los zombies no atacan al jugador local, sin activar godmode ni ghostmode. **Indetectable por el server** (sin sync de red).
+
+### Cómo funciona
+- `ApplyZombiesDontAttack(JNIEnv*)` en `esp_radar.cpp`, llamada cada frame desde `hkWglSwapBuffers` (patrón ApplyVision360/MaxZoom).
+- Escribe `SystemDisabler.zombiesDontAttack` (`static boolean`, `zombie/SystemDisabler`) vía `SetStaticBooleanField` con cache de global refs.
+- `IsoZombie.getShouldAttack()` (IsoZombie.java:1082) chequea `SystemDisabler.zombiesDontAttack` → si `true`, **todos** los zombies del client dejan de atacar.
+
+### Seguridad
+- Es un static del proceso cliente; **nunca** viaja por red. Cero posibilidad de detección automática.
+- NO activa godmode (`GOD_MODE`) ni ghostmode (`isGhostMode()`/`INVISIBLE`). El jugador sigue visible y sólido.
+
+### Archivos
+- `esp_radar.hpp`: `bZombiesDontAttack`, `bZombiesDontAttackSystem` + `ApplyZombiesDontAttack`.
+- `esp_radar.cpp`: `SetCheatDirect` en `Update()` + `ApplyZombiesDontAttack()` (cache global refs + `SetStaticBooleanField`).
+- `hook_opengl.cpp`: llamada por frame junto a Vision360/AlwaysHit/MaxZoom.
+- `player.hpp`: reemplazo del checkbox deshabilitado por los dos con mutua exclusión.
+- `config_store.hpp`: persistencia + garantía de exclusión.
+
+> 📌 Detalle técnico completo en el vault → [[Zombies_Dont_Attack_Kryptopz]]
+
+---
+
+## 20. No Bad Moodles (v0.3.9, opción C)
+
+Sección **"No Bad Moodles"** en la pestaña Player (`player.hpp`) con **12 checkboxes individuales** → `ESPRadar::bNoBadMoodlesXxx` (default `false`). Sin godmode y **indetectable en MP**.
+
+### Cómo funciona
+- `ApplyNoBadMoodles(JNIEnv*, jclass, jobject)` en `esp_radar.cpp`, llamada desde `ESPRadar::Update()` (50ms) reutilizando `env`/`isoPlayerClass`/`localPlayerObj` ya resueltos. Early-exit si ningún toggle activo.
+- Los moodles malos se derivan 100% de `CharacterStat` en `Moodle.Update()`. El cheat fuerza el stat a su mínimo (0) con `player.getStats().set(CharacterStat.X, 0.0f)` (`Stats.set` es público, Stats.java:78).
+- **"No Stress" fuerza `STRESS` + `NICOTINE_WITHDRAWAL`** porque el moodle STRESS lee `getNicotineStress()` (= suma de ambos).
+
+### Toggles
+| UI | Stat | | UI | Stat |
+|---|---|---|---|---|
+| No Panic | PANIC (0-100) | | No Tired | FATIGUE (0-1) |
+| No Stress | STRESS+NICO (0-1) | | No Hungry | HUNGER (0-1) |
+| No Boredom | BOREDOM (0-100) | | No Thirsty | THIRST (0-1) |
+| No Unhappi. | UNHAPPINESS (0-100) | | No Pain | PAIN (0-100) |
+| No Drunk | INTOXICATION (0-100) | | No Wet | WETNESS (0-100) |
+| No Discomfort | DISCOMFORT (0-100) | | No Sick | SICKNESS (0-1) |
+
+### Seguridad en multijugador
+- Los stats los calcula/persiste el **cliente**. El server solo sincroniza `BodyDamage.ZOMBIE_INFECTION`. `SyncPlayerStatsPacket` es server→client, admin-only, por eventos (comer/pet) — nunca lo envía el client. **Cero anticheat de stats**.
+- Moodles NO cubiertos (dependen de BodyDamage/temperatura/peso/cadáveres/edificio): HYPERTHERMIA/HYPOTHERMIA, INJURED, HAS_A_COLD, BLEEDING, NOXIOUS_SMELL, HEAVY_LOAD, CANT_SPRINT.
+
+### Archivos
+- `esp_radar.hpp`: 12 flags + declaración `ApplyNoBadMoodles(JNIEnv*, jclass, jobject)`.
+- `esp_radar.cpp`: implementación (cache statics + `set(0)`) + llamada en `Update()`.
+- `player.hpp`: sección "No Bad Moodles".
+- `config_store.hpp`: persistencia `bNoBadMoodles<Stat>` (12 claves).
+- `version.hpp`: v0.3.9.
+
+> 📌 Detalle técnico completo en el vault → [[No_Bad_Moodles_Kryptopz]]
+
+---
+
+## 21. Motor Siempre Encendido (v0.3.10)
+
+Checkbox **"Motor Siempre On"** en la pestaña **Player** (`player.hpp`) → `ESPRadar::bVehicleAlwaysRun` (default `false`). Conduce vehículos con motor roto (condición 0) o sin combustible/batería/llave.
+
+### Cómo funciona
+- `ApplyVehicleAlwaysRun(JNIEnv*)` en `esp_radar.cpp`, llamada cada frame desde `hkWglSwapBuffers` (patrón Vision360/MaxZoom). Cache de refs globales + early-exit.
+- `IsoPlayer.getInstance().getVehicle()` → `getPartById("Engine")→setCondition(100)` (elimina auto-stall en SP) → si `!isEngineRunning()` → `engineDoRunning()`.
+- `engineDoRunning()` (BaseVehicle.java:7710) salta **todos** los gates de `tryStartEngine` (condición, combustible, batería, llave). El gate de conducción `CarController.update()` (CarController.java:354, exige `Running`) pasa y la aceleración fluye a Bullet.
+
+### Seguridad en MP (clave)
+- **Server autoritativo para el estado del motor** (flag 4 `VehicleUpdatePacket`, solo server→client) → el client no puede reclamar "motor Running" al server.
+- **PERO la física se simula en el client** (`Bullet.controlVehicle` local) y el server la acepta con **solo** `hasAuthorization` (`VehiclePhysicsPacket.processServer`, sin validar motor/combustible). Cero anticheat de motor/fuel en `zombie\network`; solo `AntiCheatSpeed` (70 km/h).
+- `VehicleEngine.update()` no corre en el client MP (`!GameClient.client`) → sin auto-apagado.
+- Riesgo residual no automatizado: admin humano puede ver el coche moverse "en silencio" (motor Idle para los demás).
+
+### Limitación
+Requiere **motor instalado** (condición 0 ok). Motor removido → `getEngineState()` devuelve `Idle` forzado (BaseVehicle.java:1478) → no acelera.
+
+### Archivos
+- `esp_radar.hpp`: `bVehicleAlwaysRun` + declaración.
+- `esp_radar.cpp`: implementación `ApplyVehicleAlwaysRun()`.
+- `hook_opengl.cpp`: llamada por frame.
+- `player.hpp`: checkbox.
+- `config_store.hpp`: persistencia.
+- `version.hpp`: v0.3.10.
+
+> 📌 Detalle técnico completo en el vault → [[Motor_Siempre_Encendido_Kryptopz]]
 

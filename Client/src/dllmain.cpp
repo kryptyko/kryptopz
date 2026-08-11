@@ -13,6 +13,7 @@
 #include "sdk/kryptopz_java.hpp"
 #include "sdk/license/hwid.hpp"
 #include "sdk/license/license.hpp"
+#include "sdk/config_store.hpp"
 
 DWORD WINAPI OnProcessAttach(LPVOID lpParam);
 DWORD WINAPI OnProcessDetach(LPVOID lpParam);
@@ -97,6 +98,9 @@ DWORD WINAPI OnProcessAttach(LPVOID lpParam) {
     }
     // ============================================
 
+    // Cargar configuracion persistida (toggles, visuales, dev mode)
+    KryptopzConfig::Load();
+
     LogLicense("[+] Rendering backend: %s\n", U::RenderingBackendToStr());
     if (U::GetRenderingBackend() == NONE) {
         LogLicense("[!] Looks like you forgot to set a backend. Will unload after pressing enter...\n");
@@ -111,6 +115,7 @@ DWORD WINAPI OnProcessAttach(LPVOID lpParam) {
 }
 
 DWORD WINAPI OnProcessDetach(LPVOID lpParam) {
+    KryptopzConfig::Save();
     H::Free();
     MH_Uninitialize();
     KryptopzJava::Destroy();

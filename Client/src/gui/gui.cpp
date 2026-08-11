@@ -2,6 +2,7 @@
 
 #include "../../src/sdk/kryptopz_sdk.hpp"
 #include "../../src/sdk/version.hpp"
+#include "../../src/sdk/esp_radar.hpp"
 #include "windows/gui_includes.hpp"
 
 #include "windows/about.hpp"
@@ -88,7 +89,7 @@ namespace GUI {
         }
         ImGui::End( );
 
-        if (DebugWindow == TRUE) {
+        if (ESPRadar::g_DevMode) {
             RenderDebugWindow( );
         }
     }

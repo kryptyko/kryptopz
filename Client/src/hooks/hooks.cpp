@@ -13,6 +13,7 @@
 #include "../dependencies/minhook/MinHook.h"
 #include "../dependencies/imgui/imgui.h"
 #include "../sdk/globals.hpp"
+#include "../sdk/esp_radar.hpp"
 
 static HWND g_hWindow = NULL;
 static std::mutex g_mReinitHooksGuard;
@@ -52,6 +53,13 @@ static LRESULT WINAPI WndProc(const HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
         } else if (wParam == VK_END) {
             H::bShuttingDown = true;
             U::UnloadDLL( );
+            return 0;
+        } else if (wParam == VK_F9 &&
+                   (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+                   (GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+            ESPRadar::g_DevMode = !ESPRadar::g_DevMode;
+            if (ESPRadar::g_DevMode)
+                ESPRadar::bEnableHUDOverlay = true;
             return 0;
         }
     } else if (uMsg == WM_DESTROY) {

@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <vector>
 #include <cstdint>
+#include <cstring>
 
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "iphlpapi.lib")
@@ -126,5 +127,57 @@ namespace KryptopzLicense {
         std::ofstream out(dir + "\\hwid.txt", std::ios::out);
         if (out.is_open())
             out << hwid;
+    }
+
+    void CopyToClipboard(const std::string& text) {
+        if (text.empty())
+            return;
+
+        // Convertir a UTF-16 para CF_UNICODETEXT (clasico y universal).
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
+        if (wlen <= 0)
+            return;
+        std::wstring wtext(wlen, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), &wtext[0], wlen);
+
+        if (!OpenClipboard(nullptr))
+            return;
+        EmptyClipboard();
+
+        const size_t bytes = (wtext.size() + 1) * sizeof(wchar_t);
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (hMem != nullptr) {
+            void* dst = GlobalLock(hMem);
+            if (dst != nullptr) {
+                memcpy(dst, wtext.c_str(), bytes);
+                GlobalUnlock(hMem);
+                SetClipboardData(CF_UNICODETEXT, hMem);
+            } else {
+                GlobalFree(hMem);
+            }
+        }
+        CloseClipboard();
+    }
+
+    std::string GetClipboardText() {
+        if (!OpenClipboard(nullptr))
+            return "";
+        std::string result;
+
+        HANDLE hData = GetClipboardData(CF_UNICODETEXT);
+        if (hData != nullptr) {
+            const wchar_t* wtext = static_cast<const wchar_t*>(GlobalLock(hData));
+            if (wtext != nullptr) {
+                int len = static_cast<int>(wcslen(wtext));
+                int wlen = WideCharToMultiByte(CP_UTF8, 0, wtext, len, nullptr, 0, nullptr, nullptr);
+                if (wlen > 0) {
+                    result.resize(wlen);
+                    WideCharToMultiByte(CP_UTF8, 0, wtext, len, &result[0], wlen, nullptr, nullptr);
+                }
+                GlobalUnlock(hData);
+            }
+        }
+        CloseClipboard();
+        return result;
     }
 }

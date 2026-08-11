@@ -1,9 +1,12 @@
 #pragma once
 
 #include <Windows.h>
+#include <algorithm>
+#include <cctype>
 #include <jni.h>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct TargetEntity {
@@ -17,6 +20,7 @@ struct TargetEntity {
     bool isItem = false;
     float distance = 0.0f;
     std::string name;
+    std::string fullType;           // module.type (ej: Base.CarpentryBook1)
     std::string equippedWeapon; // Empty if none
     std::string category;
 };
@@ -30,6 +34,7 @@ struct PlayerPos {
 
 struct ContainerItemData {
     std::string itemName;
+    std::string fullType;           // module.type (ej: Base.CarpentryBook1)
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
@@ -59,22 +64,85 @@ struct JNIDebugStatus {
     int zombieListSize = 0;
     bool criticalHitActive = false;
     bool criticalHitCheatOn = false;
+    bool alwaysHitActive = false;
     std::string lastException;
 };
 
 namespace ESPRadar {
     // Global Config Settings
     inline bool bEnableRadar = true;
+    inline bool bRadarMinimized = false;
     inline bool bEnableZombieESP = true;
     inline bool bEnablePlayerESP = true;
-    inline bool bEnableItems = true;
+    inline bool bEnableItems = false;
+    inline bool bShowItemsWindow = false;
+    inline bool bItemsWindowExpanded = false;
     inline bool bESPShowBoxes = true;
+
+    // Whitelist de items POR CATEGORIA: mapa categoria canonica -> lista de patrones
+    // (case-insensitive) que matchean contra fullType (Base.CarpentryBook1) o el nombre.
+    // Categoria sin entrada o lista vacia = mostrar todo de esa categoria.
+    inline std::unordered_map<std::string, std::vector<std::string>> g_CategoryWhitelist;
+
+    // Normaliza la categoria del juego a una de las 8 canonicas del menu.
+    inline std::string NormalizeCategory(const std::string& cat) {
+        if (cat == "Melee") return "Melee";
+        if (cat == "Firearm") return "Firearm";
+        if (cat == "Ammo") return "Ammo";
+        if (cat == "Food") return "Food";
+        if (cat == "FirstAid") return "FirstAid";
+        if (cat == "Literature") return "Literature";
+        if (cat == "Clothing") return "Clothing";
+        return "Other";
+    }
+
+    inline bool IsItemWhitelisted(const std::string& category, const std::string& fullType, const std::string& name) {
+        if (category.empty( ))
+            return true;
+        auto it = g_CategoryWhitelist.find(NormalizeCategory(category));
+        if (it == g_CategoryWhitelist.end( ) || it->second.empty( ))
+            return true;
+        std::string hay = fullType + " " + name;
+        std::transform(hay.begin( ), hay.end( ), hay.begin( ), [](unsigned char c) { return (char)std::tolower(c); });
+        for (const auto& pat : it->second) {
+            if (pat.empty( ))
+                continue;
+            std::string p = pat;
+            std::transform(p.begin( ), p.end( ), p.begin( ), [](unsigned char c) { return (char)std::tolower(c); });
+            if (hay.find(p) != std::string::npos)
+                return true;
+        }
+        return false;
+    }
 
     // Player Hacks
     inline bool bUnlimitedCarry = false;
     inline bool bGodMode = false;
     inline bool bHealthCheat = false;
     inline bool bAlwaysHeadshot = false;
+    inline float fAlwaysHeadshotChance = 100.0f;
+    inline bool bVision360 = false;
+    inline bool bAlwaysHit = false;
+    inline bool bMaxZoom = false;
+    inline float fMaxZoomLimit = 3.0f;
+    inline bool bZombiesDontAttack = false;
+    inline bool bVehicleAlwaysRun = false;
+
+    // No Bad Moodles (opcion C): un toggle individual por stat que alimenta los
+    // moodles malos. Se fuerzan a 0 (minimo) en el hilo de Update() para que el
+    // moodle no aparezca. Los stats los calcula el cliente (indetectable).
+    inline bool bNoBadMoodlesPanic = false;        // PANIC (0-100)
+    inline bool bNoBadMoodlesStress = false;       // STRESS + NICOTINE_WITHDRAWAL (0-1)
+    inline bool bNoBadMoodlesBoredom = false;      // BOREDOM (0-100)
+    inline bool bNoBadMoodlesUnhappiness = false;  // UNHAPPINESS (0-100)
+    inline bool bNoBadMoodlesDrunk = false;        // INTOXICATION (0-100)
+    inline bool bNoBadMoodlesDiscomfort = false;   // DISCOMFORT (0-100)
+    inline bool bNoBadMoodlesTired = false;        // FATIGUE (0-1)
+    inline bool bNoBadMoodlesHungry = false;       // HUNGER (0-1)
+    inline bool bNoBadMoodlesThirsty = false;      // THIRST (0-1)
+    inline bool bNoBadMoodlesPain = false;         // PAIN (0-100)
+    inline bool bNoBadMoodlesWet = false;          // WETNESS (0-100)
+    inline bool bNoBadMoodlesSick = false;         // SICKNESS (0-1)
 
     // Item Filters
     inline bool bFilterMelee = true;
@@ -87,35 +155,47 @@ namespace ESPRadar {
     inline bool bFilterOther = true;
 
     inline bool IsCategoryEnabled(const std::string& cat) {
-        if (cat == "Melee")
+        std::string c = NormalizeCategory(cat);
+        if (c == "Melee")
             return bFilterMelee;
-        if (cat == "Firearm")
+        if (c == "Firearm")
             return bFilterFirearms;
-        if (cat == "Ammo")
+        if (c == "Ammo")
             return bFilterAmmo;
-        if (cat == "Food")
+        if (c == "Food")
             return bFilterFood;
-        if (cat == "FirstAid")
+        if (c == "FirstAid")
             return bFilterMedical;
-        if (cat == "Literature")
+        if (c == "Literature")
             return bFilterLiterature;
-        if (cat == "Clothing")
+        if (c == "Clothing")
             return bFilterClothing;
         return bFilterOther;
     }
 
     inline bool bESPShowHealth = true;
     inline bool bESPShowDistance = true;
+    inline float fZombieMaxHealth = 3.8f;
     inline float fRadarScale = 3.5f;
+    inline float fRadarOpacity = 0.55f;
     inline float fESPMaxDistance = 60.0f;
     inline float fZoomFactor = 1.0f;
+    inline float g_CameraOffX = 0.0f;
+    inline float g_CameraOffY = 0.0f;
+    inline float fESPScreenScale = 1.0f;
 
-    inline bool bEnableHUDOverlay = true;
+    inline bool bEnableHUDOverlay = false;
     inline bool bShowLocalCoords = true;
     inline bool bShowNearbyPlayersList = true;
     inline bool bShowNearbyZombiesList = true;
     inline bool bShowMapPlayersList = true;
     inline bool bShowJNIDebug = true;
+
+    // Radar orientation & on-screen compass
+    inline bool bRadarIsometric = false;
+    inline bool bScreenCompass = false;
+
+    inline bool g_DevMode = false;
 
     inline JNIDebugStatus g_JNIDebug;
 
@@ -131,4 +211,12 @@ namespace ESPRadar {
     void RenderRadar( );
     void RenderESP( );
     void RenderOverlay( );
+    void RenderItemsWindow( );
+    void RenderScreenCompass( );
+    void ApplyVision360(JNIEnv* env);
+    void ApplyAlwaysHit(JNIEnv* env);
+    void ApplyMaxZoom(JNIEnv* env);
+    void ApplyZombiesDontAttack(JNIEnv* env);
+    void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
+    void ApplyVehicleAlwaysRun(JNIEnv* env);
 } // namespace ESPRadar

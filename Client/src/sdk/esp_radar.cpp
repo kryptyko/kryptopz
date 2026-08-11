@@ -1,5 +1,6 @@
 #include "esp_radar.hpp"
 #include "../dependencies/imgui/imgui.h"
+#include "../dependencies/imgui/imgui_internal.h"
 #include "globals.hpp"
 #include "kryptopz_java.hpp"
 #include "kryptopz_sdk.hpp"
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <random>
 
 namespace ESPRadar {
 
@@ -179,6 +181,9 @@ namespace ESPRadar {
 
         g_JNIDebug.playerInstanceValid = true;
 
+        // No Bad Moodles: mantener los stats elegidos en 0 cada ciclo (50ms).
+        ApplyNoBadMoodles(env, isoPlayerClass, localPlayerObj);
+
         if (bUnlimitedCarry) {
             jmethodID setMaxWeightMethod = env->GetMethodID(isoPlayerClass, "setMaxWeight", "(I)V");
             if (setMaxWeightMethod != nullptr) {
@@ -211,11 +216,31 @@ namespace ESPRadar {
             KryptopzSDK::Bindings::Player::SetCheatDirect("HEALTH", true);
         }
 
-        // Always Headshot cheat: force critical hit on local player via JNI
+        // Always Headshot cheat: force critical hit on local player via JNI.
+        // La probabilidad la controla el slider (0-100%). Se decide por golpe, no por tick:
+        // el flag solo se escribe en los bordes del swing (idle o inicio de la animacion),
+        // nunca durante el swing, para no interrumpir la animacion del golpe.
         if (bAlwaysHeadshot) {
             jmethodID setCriticalHitMethod = env->GetMethodID(isoPlayerClass, "setCriticalHit", "(Z)V");
-            if (!checkException("GetMethodID setCriticalHit") && setCriticalHitMethod != nullptr) {
-                env->CallVoidMethod(localPlayerObj, setCriticalHitMethod, (jboolean)1);
+            jmethodID isAttackAnimMethod = env->GetMethodID(isoPlayerClass, "isPerformingAttackAnimation", "()Z");
+            if (!checkException("GetMethodID setCriticalHit/isPerformingAttackAnimation")
+                && setCriticalHitMethod != nullptr && isAttackAnimMethod != nullptr) {
+                static std::mt19937 rng(static_cast<unsigned>(GetTickCount( )));
+                static std::uniform_int_distribution<int> dist(0, 99);
+                static bool bLastAttacking = false;
+                static jboolean lastCrit = (jboolean)1;
+
+                bool attacking = env->CallBooleanMethod(localPlayerObj, isAttackAnimMethod) != 0;
+                if (!attacking) {
+                    // Idle: decidir el valor para el proximo golpe y aplicarlo (estable).
+                    lastCrit = dist(rng) < static_cast<int>(fAlwaysHeadshotChance) ? (jboolean)1 : (jboolean)0;
+                    env->CallVoidMethod(localPlayerObj, setCriticalHitMethod, lastCrit);
+                    bLastAttacking = false;
+                } else if (!bLastAttacking) {
+                    // El swing acaba de empezar: reaplicar una vez el valor decidido y sostenerlo.
+                    env->CallVoidMethod(localPlayerObj, setCriticalHitMethod, lastCrit);
+                    bLastAttacking = true;
+                }
                 checkException("CallVoidMethod setCriticalHit");
             }
         }
@@ -250,6 +275,22 @@ namespace ESPRadar {
                 }
             }
             env->DeleteLocalRef(coreClass);
+        }
+
+        // Fetch current camera offsets (player is NOT always at screen center)
+        jclass isoCameraClass = FindClassSafe(env, "zombie/iso/IsoCamera");
+        if (isoCameraClass != nullptr) {
+            jmethodID getOffXMethod = env->GetStaticMethodID(isoCameraClass, "getOffX", "()F");
+            jmethodID getOffYMethod = env->GetStaticMethodID(isoCameraClass, "getOffY", "()F");
+            if (!checkException("GetStaticMethodID IsoCamera.getOffX/getOffY") && getOffXMethod != nullptr && getOffYMethod != nullptr) {
+                float offX = env->functions->CallStaticFloatMethod(env, isoCameraClass, getOffXMethod);
+                float offY = env->functions->CallStaticFloatMethod(env, isoCameraClass, getOffYMethod);
+                if (!checkException("CallStaticFloatMethod IsoCamera.getOffX/getOffY")) {
+                    g_CameraOffX = offX;
+                    g_CameraOffY = offY;
+                }
+            }
+            env->DeleteLocalRef(isoCameraClass);
         }
 
         jmethodID getXMethod = env->GetMethodID(isoPlayerClass, "getX", "()F");
@@ -324,6 +365,7 @@ namespace ESPRadar {
                                         jmethodID zGetX = env->GetMethodID(isoZombieClass, "getX", "()F");
                                         jmethodID zGetY = env->GetMethodID(isoZombieClass, "getY", "()F");
                                         jmethodID zGetZ = env->GetMethodID(isoZombieClass, "getZ", "()F");
+                                        jmethodID zGetHealth = env->GetMethodID(isoZombieClass, "getHealth", "()F");
                                         jmethodID zIsDead = env->GetMethodID(isoZombieClass, "isDead", "()Z");
                                         checkException("GetMethodID IsoZombie getters");
 
@@ -344,6 +386,9 @@ namespace ESPRadar {
                                                 float zz = (zGetZ != nullptr) ? env->CallFloatMethod(zombieObj, zGetZ) : 0.0f;
                                                 checkException("CallFloatMethod getX/Y/Z (Zombie)");
 
+                                                float zhealth = (zGetHealth != nullptr) ? env->CallFloatMethod(zombieObj, zGetHealth) : 1.0f;
+                                                checkException("CallFloatMethod getHealth (Zombie)");
+
                                                 float dx = zx - px;
                                                 float dy = zy - py;
                                                 float dist = std::sqrt(dx * dx + dy * dy);
@@ -353,6 +398,7 @@ namespace ESPRadar {
                                                     ent.x = zx;
                                                     ent.y = zy;
                                                     ent.z = zz;
+                                                    ent.health = zhealth;
                                                     ent.isZombie = true;
                                                     ent.isPlayer = false;
                                                     ent.isDead = false;
@@ -389,6 +435,7 @@ namespace ESPRadar {
                                         jmethodID zGetX = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getX", "()F") : nullptr;
                                         jmethodID zGetY = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getY", "()F") : nullptr;
                                         jmethodID zGetZ = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getZ", "()F") : nullptr;
+                                        jmethodID zGetHealth = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getHealth", "()F") : nullptr;
                                         jmethodID zIsDead = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "isDead", "()Z") : nullptr;
                                         checkException("GetMethodID IsoZombie getters (Set)");
 
@@ -410,6 +457,9 @@ namespace ESPRadar {
                                                     float zz = (zGetZ != nullptr) ? env->CallFloatMethod(obj, zGetZ) : 0.0f;
                                                     checkException("CallFloatMethod getX/Y/Z (Set)");
 
+                                                    float zhealth = (zGetHealth != nullptr) ? env->CallFloatMethod(obj, zGetHealth) : 1.0f;
+                                                    checkException("CallFloatMethod getHealth (Set)");
+
                                                     // Avoid duplicates if already added from zombieList
                                                     bool exists = false;
                                                     for (const auto& existing : newEntities) {
@@ -429,6 +479,7 @@ namespace ESPRadar {
                                                             ent.x = zx;
                                                             ent.y = zy;
                                                             ent.z = zz;
+                                                            ent.health = zhealth;
                                                             ent.isZombie = true;
                                                             ent.isPlayer = false;
                                                             ent.isDead = false;
@@ -471,6 +522,7 @@ namespace ESPRadar {
                                             jmethodID zGetX = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getX", "()F") : nullptr;
                                             jmethodID zGetY = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getY", "()F") : nullptr;
                                             jmethodID zGetZ = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getZ", "()F") : nullptr;
+                                            jmethodID zGetHealth = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getHealth", "()F") : nullptr;
                                             jmethodID zIsDead = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "isDead", "()Z") : nullptr;
                                             checkException("GetMethodID IsoZombie getters (IDToZombieMap)");
 
@@ -492,6 +544,9 @@ namespace ESPRadar {
                                                         float zz = (zGetZ != nullptr) ? env->CallFloatMethod(obj, zGetZ) : 0.0f;
                                                         checkException("CallFloatMethod getX/Y/Z (IDToZombieMap)");
 
+                                                        float zhealth = (zGetHealth != nullptr) ? env->CallFloatMethod(obj, zGetHealth) : 1.0f;
+                                                        checkException("CallFloatMethod getHealth (IDToZombieMap)");
+
                                                         // Avoid duplicates
                                                         bool exists = false;
                                                         for (const auto& existing : newEntities) {
@@ -511,6 +566,7 @@ namespace ESPRadar {
                                                                 ent.x = zx;
                                                                 ent.y = zy;
                                                                 ent.z = zz;
+                                                                ent.health = zhealth;
                                                                 ent.isZombie = true;
                                                                 ent.isPlayer = false;
                                                                 ent.isDead = false;
@@ -558,6 +614,7 @@ namespace ESPRadar {
                                                     jmethodID pGetX = env->GetMethodID(isoPlayerClass, "getX", "()F");
                                                     jmethodID pGetY = env->GetMethodID(isoPlayerClass, "getY", "()F");
                                                     jmethodID pGetZ = env->GetMethodID(isoPlayerClass, "getZ", "()F");
+                                                    jmethodID pGetHealth = env->GetMethodID(isoPlayerClass, "getHealth", "()F");
                                                     jmethodID getUsernameMethod = env->GetMethodID(isoPlayerClass, "getUsername", "()Ljava/lang/String;");
                                                     checkException("GetMethodID IsoPlayer getters");
 
@@ -575,6 +632,9 @@ namespace ESPRadar {
                                                         float ply = (pGetY != nullptr) ? env->CallFloatMethod(pObj, pGetY) : 0.0f;
                                                         float plz = (pGetZ != nullptr) ? env->CallFloatMethod(pObj, pGetZ) : 0.0f;
                                                         checkException("CallFloatMethod getX/Y/Z (Player)");
+
+                                                        float phealth = (pGetHealth != nullptr) ? env->CallFloatMethod(pObj, pGetHealth) : 100.0f;
+                                                        checkException("CallFloatMethod getHealth (Player)");
 
                                                         std::string playerName = "Player";
                                                         if (getUsernameMethod != nullptr) {
@@ -625,6 +685,7 @@ namespace ESPRadar {
                                                             ent.x = plx;
                                                             ent.y = ply;
                                                             ent.z = plz;
+                                                            ent.health = phealth;
                                                             ent.isZombie = false;
                                                             ent.isPlayer = true;
                                                             ent.isDead = false;
@@ -732,7 +793,7 @@ namespace ESPRadar {
                         static std::vector<ContainerItemData> cachedContainerItems;
                         static std::chrono::steady_clock::time_point lastItemScan = std::chrono::steady_clock::now( );
 
-                        if (bEnableItems) {
+                        if (bEnableItems || bShowItemsWindow) {
                             auto now = std::chrono::steady_clock::now( );
                             if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastItemScan).count( ) > 1000) {
                                 lastItemScan = now;
@@ -768,6 +829,7 @@ namespace ESPRadar {
 
                                 jclass invItemClass = FindClassSafe(env, "zombie/inventory/InventoryItem");
                                 jmethodID invGetName = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getName", "()Ljava/lang/String;") : nullptr;
+                                jmethodID invGetFullType = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getFullType", "()Ljava/lang/String;") : nullptr;
                                 jmethodID invGetCategory = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getCategory", "()Ljava/lang/String;") : nullptr;
                                 jmethodID invGetDisplayCategory = (invItemClass != nullptr) ? env->GetMethodID(invItemClass, "getDisplayCategory", "()Ljava/lang/String;") : nullptr;
 
@@ -820,6 +882,17 @@ namespace ESPRadar {
                                                                             }
                                                                             env->DeleteLocalRef(nameStr);
                                                                         }
+                                                                        if (invGetFullType != nullptr) {
+                                                                            jstring ftStr = (jstring)env->CallObjectMethod(invItemObj, invGetFullType);
+                                                                            if (ftStr != nullptr) {
+                                                                                const char* cFt = env->GetStringUTFChars(ftStr, nullptr);
+                                                                                if (cFt) {
+                                                                                    ent.fullType = cFt;
+                                                                                    env->ReleaseStringUTFChars(ftStr, cFt);
+                                                                                }
+                                                                                env->DeleteLocalRef(ftStr);
+                                                                            }
+                                                                        }
                                                                         if (invGetCategory != nullptr) {
                                                                             jstring catStr = (jstring)env->CallObjectMethod(invItemObj, invGetCategory);
                                                                             if (catStr != nullptr) {
@@ -855,7 +928,7 @@ namespace ESPRadar {
                                                                     }
                                                                 }
 
-                                                                if (ent.category.empty( ) || IsCategoryEnabled(ent.category)) {
+                                                                if ((ent.category.empty( ) || IsCategoryEnabled(ent.category)) && IsItemWhitelisted(ent.category, ent.fullType, ent.name)) {
                                                                     cachedItems.push_back(ent);
                                                                 }
                                                             }
@@ -901,6 +974,17 @@ namespace ESPRadar {
                                                                                             }
                                                                                             env->DeleteLocalRef(nameStr);
                                                                                         }
+                                                                                        if (invGetFullType != nullptr) {
+                                                                                            jstring ftStr = (jstring)env->CallObjectMethod(invItemObj, invGetFullType);
+                                                                                            if (ftStr != nullptr) {
+                                                                                                const char* cFt = env->GetStringUTFChars(ftStr, nullptr);
+                                                                                                if (cFt) {
+                                                                                                    cData.fullType = cFt;
+                                                                                                    env->ReleaseStringUTFChars(ftStr, cFt);
+                                                                                                }
+                                                                                                env->DeleteLocalRef(ftStr);
+                                                                                            }
+                                                                                        }
                                                                                         if (invGetCategory != nullptr) {
                                                                                             jstring catStr = (jstring)env->CallObjectMethod(invItemObj, invGetCategory);
                                                                                             if (catStr != nullptr) {
@@ -933,7 +1017,7 @@ namespace ESPRadar {
                                                                                             }
                                                                                         }
                                                                                     }
-                                                                                    if (cData.category.empty( ) || IsCategoryEnabled(cData.category)) {
+                                                                                    if ((cData.category.empty( ) || IsCategoryEnabled(cData.category)) && IsItemWhitelisted(cData.category, cData.fullType, cData.itemName)) {
                                                                                         cachedContainerItems.push_back(cData);
                                                                                     }
                                                                                     env->DeleteLocalRef(invItemObj);
@@ -1019,6 +1103,882 @@ namespace ESPRadar {
         }
     }
 
+    // Vision 360: fuerza el campo privado IsoGameCharacter.wornItemsVisionModifier
+    // a un valor minimo (multiplicador 1.0/modificador ~ 1000) para que el cono de
+    // vision siempre se clampee a 360 grados en LightingJNI.calculateVisionCone().
+    // El juego solo recalcula ese campo en OnClothingUpdated (cambio de ropa), asi que
+    // escribirlo cada frame en el hook de swap es robusto. Al desactivar se restaura
+    // el valor real invocando updateWornItemsVisionModifier() una vez.
+    void ApplyVision360(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+
+        // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
+        if (!bVision360 && !s_wasOn)
+            return;
+
+        // Cachear clases y fieldID como global refs para no buscar cada frame.
+        static jclass s_isoPlayerClass = nullptr;
+        static jclass s_isoGameCharClass = nullptr;
+        static jfieldID s_visionField = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jmethodID s_updateMethod = nullptr;
+
+        if (s_isoPlayerClass == nullptr) {
+            jclass localPlayerClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+            if (localPlayerClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localPlayerClass));
+            env->DeleteLocalRef(localPlayerClass);
+        }
+
+        if (s_getInstanceMethod == nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject localPlayerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck( ) || localPlayerObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        if (bVision360) {
+            if (s_isoGameCharClass == nullptr) {
+                jclass localGameCharClass = FindClassSafe(env, "zombie/characters/IsoGameCharacter");
+                if (localGameCharClass == nullptr) {
+                    env->ExceptionClear( );
+                    env->DeleteLocalRef(localPlayerObj);
+                    s_wasOn = false;
+                    return;
+                }
+                s_isoGameCharClass = static_cast<jclass>(env->NewGlobalRef(localGameCharClass));
+                env->DeleteLocalRef(localGameCharClass);
+            }
+
+            if (s_visionField == nullptr) {
+                s_visionField = env->GetFieldID(s_isoGameCharClass, "wornItemsVisionModifier", "F");
+                if (env->ExceptionCheck( )) {
+                    env->ExceptionClear( );
+                    s_visionField = nullptr;
+                }
+            }
+            if (s_visionField != nullptr) {
+                env->SetFloatField(localPlayerObj, s_visionField, 0.001f);
+                env->ExceptionClear( );
+            }
+            s_wasOn = true;
+        } else if (s_wasOn) {
+            // Transicion OFF: restaurar el modificador real basado en la ropa equipada.
+            if (s_updateMethod == nullptr) {
+                s_updateMethod = env->GetMethodID(s_isoPlayerClass, "updateWornItemsVisionModifier", "()V");
+                if (env->ExceptionCheck( )) {
+                    env->ExceptionClear( );
+                    s_updateMethod = nullptr;
+                }
+            }
+            if (s_updateMethod != nullptr) {
+                env->CallVoidMethod(localPlayerObj, s_updateMethod);
+                env->ExceptionClear( );
+            }
+            s_wasOn = false;
+        }
+
+        env->DeleteLocalRef(localPlayerObj);
+    }
+
+    void ApplyAlwaysHit(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+
+        // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
+        if (!bAlwaysHit && !s_wasOn)
+            return;
+
+        // Cachear clases y fieldID como global refs para no buscar cada frame.
+        // Cadena objetivo: DebugOptions.instance.character.debug.alwaysHitTarget
+        // (BooleanDebugOption debugOnly). Al escribir su campo protegido defaultValue
+        // (heredado de BooleanConfigOption), getValue() devuelve getDefaultValue() sin
+        // tocar Core.debug => no se activa el modo debug ante el servidor (bit 2048).
+        static jclass s_debugOptionsClass = nullptr;
+        static jclass s_characterClass = nullptr;
+        static jclass s_debugOGClass = nullptr;
+        static jclass s_booleanDebugOptionClass = nullptr;
+        static jfieldID s_instanceField = nullptr;
+        static jfieldID s_characterField = nullptr;
+        static jfieldID s_debugField = nullptr;
+        static jfieldID s_alwaysHitTargetField = nullptr;
+        static jfieldID s_defaultValueField = nullptr;
+
+        if (s_debugOptionsClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/debug/DebugOptions");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_debugOptionsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_instanceField == nullptr) {
+            s_instanceField = env->GetStaticFieldID(s_debugOptionsClass, "instance", "Lzombie/debug/DebugOptions;");
+            if (env->ExceptionCheck( ) || s_instanceField == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject instanceObj = env->GetStaticObjectField(s_debugOptionsClass, s_instanceField);
+        if (env->ExceptionCheck( ) || instanceObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_characterField == nullptr) {
+            s_characterField = env->GetFieldID(s_debugOptionsClass, "character", "Lzombie/debug/options/Character;");
+            if (env->ExceptionCheck( ) || s_characterField == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(instanceObj);
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject characterObj = env->GetObjectField(instanceObj, s_characterField);
+        if (env->ExceptionCheck( ) || characterObj == nullptr) {
+            env->ExceptionClear( );
+            env->DeleteLocalRef(instanceObj);
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_characterClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/debug/options/Character");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(instanceObj);
+                env->DeleteLocalRef(characterObj);
+                s_wasOn = false;
+                return;
+            }
+            s_characterClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_debugOGClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/debug/options/Character$DebugOG");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(instanceObj);
+                env->DeleteLocalRef(characterObj);
+                s_wasOn = false;
+                return;
+            }
+            s_debugOGClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_debugField == nullptr) {
+            s_debugField = env->GetFieldID(s_characterClass, "debug", "Lzombie/debug/options/Character$DebugOG;");
+            if (env->ExceptionCheck( ) || s_debugField == nullptr) {
+                env->ExceptionClear( );
+                s_debugField = nullptr;
+            }
+        }
+
+        if (s_debugField == nullptr) {
+            env->DeleteLocalRef(instanceObj);
+            env->DeleteLocalRef(characterObj);
+            s_wasOn = false;
+            return;
+        }
+
+        jobject debugOGObj = env->GetObjectField(characterObj, s_debugField);
+        if (env->ExceptionCheck( ) || debugOGObj == nullptr) {
+            env->ExceptionClear( );
+            env->DeleteLocalRef(instanceObj);
+            env->DeleteLocalRef(characterObj);
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_booleanDebugOptionClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/debug/BooleanDebugOption");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(instanceObj);
+                env->DeleteLocalRef(characterObj);
+                env->DeleteLocalRef(debugOGObj);
+                s_wasOn = false;
+                return;
+            }
+            s_booleanDebugOptionClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_alwaysHitTargetField == nullptr) {
+            s_alwaysHitTargetField = env->GetFieldID(s_debugOGClass, "alwaysHitTarget", "Lzombie/debug/BooleanDebugOption;");
+            if (env->ExceptionCheck( ) || s_alwaysHitTargetField == nullptr) {
+                env->ExceptionClear( );
+                s_alwaysHitTargetField = nullptr;
+            }
+        }
+
+        if (s_defaultValueField == nullptr) {
+            s_defaultValueField = env->GetFieldID(s_booleanDebugOptionClass, "defaultValue", "Z");
+            if (env->ExceptionCheck( ) || s_defaultValueField == nullptr) {
+                env->ExceptionClear( );
+                s_defaultValueField = nullptr;
+            }
+        }
+
+        static jmethodID s_getValueMethod = nullptr;
+        if (s_getValueMethod == nullptr) {
+            s_getValueMethod = env->GetMethodID(s_booleanDebugOptionClass, "getValue", "()Z");
+            if (env->ExceptionCheck( ) || s_getValueMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getValueMethod = nullptr;
+            }
+        }
+
+        g_JNIDebug.alwaysHitActive = false;
+        if (s_alwaysHitTargetField != nullptr && s_defaultValueField != nullptr) {
+            jobject alwaysHitTargetObj = env->GetObjectField(debugOGObj, s_alwaysHitTargetField);
+            if (!env->ExceptionCheck( ) && alwaysHitTargetObj != nullptr) {
+                env->SetBooleanField(alwaysHitTargetObj, s_defaultValueField, bAlwaysHit ? (jboolean)1 : (jboolean)0);
+                env->ExceptionClear( );
+
+                // Readback: verificar que getValue() (lo que lee CombatManager) refleja el cambio.
+                if (s_getValueMethod != nullptr) {
+                    g_JNIDebug.alwaysHitActive = env->CallBooleanMethod(alwaysHitTargetObj, s_getValueMethod) != 0;
+                    env->ExceptionClear( );
+                }
+                env->DeleteLocalRef(alwaysHitTargetObj);
+            } else {
+                env->ExceptionClear( );
+            }
+        }
+
+        env->DeleteLocalRef(debugOGObj);
+        env->DeleteLocalRef(characterObj);
+        env->DeleteLocalRef(instanceObj);
+
+        s_wasOn = bAlwaysHit;
+    }
+
+    // Max Zoom: amplia el tope de zoom del juego sobrescribiendo el array
+    // MultiTextureFBO2.zoomLevels (privado). El scroll (getNextZoom) navega esos
+    // niveles y getMaxZoom() = zoomLevels[0], asi que insertar el nuevo tope como
+    // primer elemento amplia el maximo. El juego resetea zoomLevels en
+    // setZoomLevelsFromOption (cambio de resolucion / carga), por eso se re-aplica
+    // cada frame desde el hook de swap. Al desactivar se restaura el array original.
+    void ApplyMaxZoom(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+
+        // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
+        if (!bMaxZoom && !s_wasOn)
+            return;
+
+        // Cachear clases, methodID y fieldID como global refs para no buscar cada frame.
+        // Cadena objetivo: Core.getInstance().offscreenBuffer.zoomLevels / zoomedInLevel / zoomedOutLevel
+        static jclass s_coreClass = nullptr;
+        static jclass s_fboClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jfieldID s_offscreenBufferField = nullptr;
+        static jfieldID s_zoomLevelsField = nullptr;
+        static jfieldID s_zoomedInLevelField = nullptr;
+        static jfieldID s_zoomedOutLevelField = nullptr;
+        static jfieldID s_targetZoomField = nullptr;
+
+        if (s_coreClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/core/Core");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_coreClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getInstanceMethod == nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_coreClass, "getInstance", "()Lzombie/core/Core;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject coreObj = env->CallStaticObjectMethod(s_coreClass, s_getInstanceMethod);
+        if (env->ExceptionCheck( ) || coreObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_offscreenBufferField == nullptr) {
+            s_offscreenBufferField = env->GetFieldID(s_coreClass, "offscreenBuffer", "Lzombie/core/textures/MultiTextureFBO2;");
+            if (env->ExceptionCheck( ) || s_offscreenBufferField == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(coreObj);
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject fboObj = env->GetObjectField(coreObj, s_offscreenBufferField);
+        env->DeleteLocalRef(coreObj);
+        if (env->ExceptionCheck( ) || fboObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_fboClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/core/textures/MultiTextureFBO2");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(fboObj);
+                s_wasOn = false;
+                return;
+            }
+            s_fboClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_zoomLevelsField == nullptr) {
+            s_zoomLevelsField = env->GetFieldID(s_fboClass, "zoomLevels", "[F");
+            if (env->ExceptionCheck( ) || s_zoomLevelsField == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(fboObj);
+                s_wasOn = false;
+                return;
+            }
+        }
+        if (s_zoomedInLevelField == nullptr) {
+            s_zoomedInLevelField = env->GetFieldID(s_fboClass, "zoomedInLevel", "F");
+            if (env->ExceptionCheck( ) || s_zoomedInLevelField == nullptr) {
+                env->ExceptionClear( );
+                s_zoomedInLevelField = nullptr;
+            }
+        }
+        if (s_zoomedOutLevelField == nullptr) {
+            s_zoomedOutLevelField = env->GetFieldID(s_fboClass, "zoomedOutLevel", "F");
+            if (env->ExceptionCheck( ) || s_zoomedOutLevelField == nullptr) {
+                env->ExceptionClear( );
+                s_zoomedOutLevelField = nullptr;
+            }
+        }
+        if (s_targetZoomField == nullptr) {
+            s_targetZoomField = env->GetFieldID(s_fboClass, "targetZoom", "[F");
+            if (env->ExceptionCheck( ) || s_targetZoomField == nullptr) {
+                env->ExceptionClear( );
+                s_targetZoomField = nullptr;
+            }
+        }
+
+        // Guardar los niveles originales (copia) para restaurarlos en OFF.
+        // Nota: este jni.h local no expone SetObjectField/arrays como wrappers,
+        // se usa env->functions-> (patron CallStaticFloatMethod en Update()).
+        static std::vector<float> s_originalLevels;
+        if (s_originalLevels.empty( )) {
+            jobject original = env->GetObjectField(fboObj, s_zoomLevelsField);
+            if (!env->ExceptionCheck( ) && original != nullptr) {
+                jfloatArray originalArr = static_cast<jfloatArray>(original);
+                jsize len = env->functions->GetArrayLength(env, originalArr);
+                if (len > 0) {
+                    s_originalLevels.resize(len);
+                    env->functions->GetFloatArrayRegion(env, originalArr, 0, len, s_originalLevels.data( ));
+                }
+            } else {
+                env->ExceptionClear( );
+            }
+            env->DeleteLocalRef(original);
+        }
+
+        if (bMaxZoom) {
+            // Construir (o reusar) el array con el nuevo tope al frente:
+            // {fMaxZoomLimit, 2.5, 2.25, ..., 0.25}. Solo se reconstruye si cambia el slider.
+            static std::vector<float> s_customLevels;
+            static float s_builtMax = 0.0f;
+            if (s_customLevels.empty( ) || s_builtMax != fMaxZoomLimit) {
+                static const float kDefaultLevels[] = {2.5F, 2.25F, 2.0F, 1.75F, 1.5F, 1.25F, 1.0F, 0.75F, 0.5F, 0.25F};
+                int count = static_cast<int>(sizeof(kDefaultLevels) / sizeof(kDefaultLevels[0]));
+                s_customLevels.clear( );
+                if (fMaxZoomLimit > 2.5F)
+                    s_customLevels.push_back(fMaxZoomLimit);
+                for (int i = 0; i < count; i++)
+                    s_customLevels.push_back(kDefaultLevels[i]);
+
+                // Si el jugador esta en un nivel custom previo (p.ej. el max anterior
+                // que quedo fuera del nuevo array), getNextZoom no lo encuentra y la
+                // rueda se clava. Mantenerlo en el array (orden descendente) para que
+                // la navegacion siga funcionando: subir va al nuevo max, bajar a 2.5.
+                if (s_targetZoomField != nullptr) {
+                    jobject tzObj = env->GetObjectField(fboObj, s_targetZoomField);
+                    if (!env->ExceptionCheck( ) && tzObj != nullptr) {
+                        jfloatArray tzArr = static_cast<jfloatArray>(tzObj);
+                        jfloat curTarget = 0.0f;
+                        env->functions->GetFloatArrayRegion(env, tzArr, 0, 1, &curTarget);
+                        if (!env->ExceptionCheck( ) && curTarget > 2.5F && curTarget < fMaxZoomLimit) {
+                            auto it = s_customLevels.begin( );
+                            ++it;
+                            s_customLevels.insert(it, curTarget);
+                        }
+                    } else {
+                        env->ExceptionClear( );
+                    }
+                    env->DeleteLocalRef(tzObj);
+                }
+
+                s_builtMax = fMaxZoomLimit;
+            }
+
+            jfloatArray arr = env->functions->NewFloatArray(env, static_cast<jsize>(s_customLevels.size( )));
+            if (arr == nullptr || env->ExceptionCheck( )) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(fboObj);
+                s_wasOn = false;
+                return;
+            }
+            env->functions->SetFloatArrayRegion(env, arr, 0, static_cast<jsize>(s_customLevels.size( )), s_customLevels.data( ));
+            env->ExceptionClear( );
+
+            env->functions->SetObjectField(env, fboObj, s_zoomLevelsField, arr);
+            env->ExceptionClear( );
+            env->DeleteLocalRef(arr);
+
+            // Auto-zoom (vehiculo/ajuste) usa zoomedOutLevel = zoomLevels[0].
+            if (s_zoomedOutLevelField != nullptr) {
+                env->SetFloatField(fboObj, s_zoomedOutLevelField, fMaxZoomLimit);
+                env->ExceptionClear( );
+            }
+
+            // Si el jugador estaba en un nivel por encima del nuevo max (slider bajado),
+            // clampear targetZoom al nuevo max para que getNextZoom vuelva a encontrarlo.
+            if (s_targetZoomField != nullptr && fMaxZoomLimit > 2.5F) {
+                jobject tzObj = env->GetObjectField(fboObj, s_targetZoomField);
+                if (!env->ExceptionCheck( ) && tzObj != nullptr) {
+                    jfloatArray tzArr = static_cast<jfloatArray>(tzObj);
+                    jfloat curTarget = 0.0f;
+                    env->functions->GetFloatArrayRegion(env, tzArr, 0, 1, &curTarget);
+                    if (!env->ExceptionCheck( )) {
+                        if (curTarget > fMaxZoomLimit) {
+                            jfloat clampVal = fMaxZoomLimit;
+                            env->functions->SetFloatArrayRegion(env, tzArr, 0, 1, &clampVal);
+                        }
+                        env->ExceptionClear( );
+                    } else {
+                        env->ExceptionClear( );
+                    }
+                } else {
+                    env->ExceptionClear( );
+                }
+                env->DeleteLocalRef(tzObj);
+            }
+        } else if (!s_originalLevels.empty( )) {
+            // Transicion OFF: restaurar el array original y el auto-zoom real.
+            jfloatArray origArr = env->functions->NewFloatArray(env, static_cast<jsize>(s_originalLevels.size( )));
+            if (origArr != nullptr && !env->ExceptionCheck( )) {
+                env->functions->SetFloatArrayRegion(env, origArr, 0, static_cast<jsize>(s_originalLevels.size( )), s_originalLevels.data( ));
+                env->ExceptionClear( );
+                env->functions->SetObjectField(env, fboObj, s_zoomLevelsField, origArr);
+                env->ExceptionClear( );
+                env->DeleteLocalRef(origArr);
+            } else {
+                env->ExceptionClear( );
+            }
+            if (s_zoomedInLevelField != nullptr) {
+                env->SetFloatField(fboObj, s_zoomedInLevelField, s_originalLevels.back( ));
+                env->ExceptionClear( );
+            }
+            if (s_zoomedOutLevelField != nullptr) {
+                env->SetFloatField(fboObj, s_zoomedOutLevelField, s_originalLevels.front( ));
+                env->ExceptionClear( );
+            }
+            // Al volver al array original, si el jugador estaba en un nivel ampliado
+            // (por encima del max vanilla 2.5) clampear targetZoom para que la rueda
+            // vuelva a encontrar el nivel y el zoom regrese a un valor valido.
+            if (s_targetZoomField != nullptr) {
+                jobject tzObj = env->GetObjectField(fboObj, s_targetZoomField);
+                if (!env->ExceptionCheck( ) && tzObj != nullptr) {
+                    jfloatArray tzArr = static_cast<jfloatArray>(tzObj);
+                    jfloat curTarget = 0.0f;
+                    env->functions->GetFloatArrayRegion(env, tzArr, 0, 1, &curTarget);
+                    if (!env->ExceptionCheck( )) {
+                        if (curTarget > s_originalLevels.front( )) {
+                            jfloat clampVal = s_originalLevels.front( );
+                            env->functions->SetFloatArrayRegion(env, tzArr, 0, 1, &clampVal);
+                        }
+                        env->ExceptionClear( );
+                    } else {
+                        env->ExceptionClear( );
+                    }
+                } else {
+                    env->ExceptionClear( );
+                }
+                env->DeleteLocalRef(tzObj);
+            }
+        }
+
+        env->DeleteLocalRef(fboObj);
+
+        s_wasOn = bMaxZoom;
+    }
+
+    void ApplyZombiesDontAttack(JNIEnv* env) {
+        static bool s_wasOn = false;
+        if (!bZombiesDontAttack && !s_wasOn)
+            return;
+
+        static jclass s_sysDisablerClass = nullptr;
+        static jfieldID s_zombiesDontAttackField = nullptr;
+
+        if (s_sysDisablerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/SystemDisabler");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_sysDisablerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_zombiesDontAttackField == nullptr) {
+            s_zombiesDontAttackField = env->GetStaticFieldID(s_sysDisablerClass, "zombiesDontAttack", "Z");
+            if (env->ExceptionCheck( ) || s_zombiesDontAttackField == nullptr) {
+                env->ExceptionClear( );
+                s_zombiesDontAttackField = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        env->SetStaticBooleanField(s_sysDisablerClass, s_zombiesDontAttackField, (jboolean)1);
+        env->ExceptionClear( );
+
+        s_wasOn = bZombiesDontAttack;
+
+        if (!bZombiesDontAttack) {
+            env->SetStaticBooleanField(s_sysDisablerClass, s_zombiesDontAttackField, (jboolean)0);
+            env->ExceptionClear( );
+        }
+    }
+
+    // No Bad Moodles: fuerza los CharacterStat que alimentan los moodles malos a
+    // su minimo (0) mientras el toggle individual este activo. Los moodles se
+    // derivan 100% de estos stats en Moodle.Update(), asi que forzarlos a 0 hace
+    // que el moodle no aparezca. Se llama desde Update() (50ms), que ya tiene el
+    // IsoPlayer local resuelto. Indetectable: los stats los calcula el cliente y
+    // el servidor solo sincroniza BodyDamage.ZOMBIE_INFECTION.
+    void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj) {
+        if (env == nullptr || isoPlayerClass == nullptr || localPlayerObj == nullptr)
+            return;
+
+        // Early-exit rapido: si ningun toggle esta activo no hacer JNI.
+        if (!bNoBadMoodlesPanic && !bNoBadMoodlesStress && !bNoBadMoodlesBoredom
+            && !bNoBadMoodlesUnhappiness && !bNoBadMoodlesDrunk && !bNoBadMoodlesDiscomfort
+            && !bNoBadMoodlesTired && !bNoBadMoodlesHungry && !bNoBadMoodlesThirsty
+            && !bNoBadMoodlesPain && !bNoBadMoodlesWet && !bNoBadMoodlesSick) {
+            return;
+        }
+
+        // Cachear clases y fieldIDs (static refs OK: se usa en el hilo Java de render).
+        static jclass s_charStatClass = nullptr;
+        static jmethodID s_getStatsMethod = nullptr;
+        static jclass s_statsClass = nullptr;
+        static jmethodID s_setStatMethod = nullptr;
+        static jfieldID s_panicField = nullptr;
+        static jfieldID s_stressField = nullptr;
+        static jfieldID s_nicotineField = nullptr;
+        static jfieldID s_boredomField = nullptr;
+        static jfieldID s_unhappinessField = nullptr;
+        static jfieldID s_intoxicationField = nullptr;
+        static jfieldID s_discomfortField = nullptr;
+        static jfieldID s_fatigueField = nullptr;
+        static jfieldID s_hungerField = nullptr;
+        static jfieldID s_thirstField = nullptr;
+        static jfieldID s_painField = nullptr;
+        static jfieldID s_wetnessField = nullptr;
+        static jfieldID s_sicknessField = nullptr;
+
+        if (s_charStatClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/CharacterStat");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                return;
+            }
+            s_charStatClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getStatsMethod == nullptr) {
+            s_getStatsMethod = env->GetMethodID(isoPlayerClass, "getStats", "()Lzombie/characters/Stats;");
+            if (env->ExceptionCheck( ) || s_getStatsMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getStatsMethod = nullptr;
+            }
+        }
+        if (s_getStatsMethod == nullptr)
+            return;
+
+        jobject statsObj = env->CallObjectMethod(localPlayerObj, s_getStatsMethod);
+        if (env->ExceptionCheck( ) || statsObj == nullptr) {
+            env->ExceptionClear( );
+            return;
+        }
+
+        if (s_statsClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/Stats");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(statsObj);
+                return;
+            }
+            s_statsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_setStatMethod == nullptr) {
+            s_setStatMethod = env->GetMethodID(s_statsClass, "set", "(Lzombie/characters/CharacterStat;F)Z");
+            if (env->ExceptionCheck( ) || s_setStatMethod == nullptr) {
+                env->ExceptionClear( );
+                s_setStatMethod = nullptr;
+            }
+        }
+        if (s_setStatMethod == nullptr) {
+            env->DeleteLocalRef(statsObj);
+            return;
+        }
+
+        // Resolver una sola vez los fieldIDs estaticos de CharacterStat.
+        if (s_panicField == nullptr) {
+            s_panicField = env->GetStaticFieldID(s_charStatClass, "PANIC", "Lzombie/characters/CharacterStat;");
+            s_stressField = env->GetStaticFieldID(s_charStatClass, "STRESS", "Lzombie/characters/CharacterStat;");
+            s_nicotineField = env->GetStaticFieldID(s_charStatClass, "NICOTINE_WITHDRAWAL", "Lzombie/characters/CharacterStat;");
+            s_boredomField = env->GetStaticFieldID(s_charStatClass, "BOREDOM", "Lzombie/characters/CharacterStat;");
+            s_unhappinessField = env->GetStaticFieldID(s_charStatClass, "UNHAPPINESS", "Lzombie/characters/CharacterStat;");
+            s_intoxicationField = env->GetStaticFieldID(s_charStatClass, "INTOXICATION", "Lzombie/characters/CharacterStat;");
+            s_discomfortField = env->GetStaticFieldID(s_charStatClass, "DISCOMFORT", "Lzombie/characters/CharacterStat;");
+            s_fatigueField = env->GetStaticFieldID(s_charStatClass, "FATIGUE", "Lzombie/characters/CharacterStat;");
+            s_hungerField = env->GetStaticFieldID(s_charStatClass, "HUNGER", "Lzombie/characters/CharacterStat;");
+            s_thirstField = env->GetStaticFieldID(s_charStatClass, "THIRST", "Lzombie/characters/CharacterStat;");
+            s_painField = env->GetStaticFieldID(s_charStatClass, "PAIN", "Lzombie/characters/CharacterStat;");
+            s_wetnessField = env->GetStaticFieldID(s_charStatClass, "WETNESS", "Lzombie/characters/CharacterStat;");
+            s_sicknessField = env->GetStaticFieldID(s_charStatClass, "SICKNESS", "Lzombie/characters/CharacterStat;");
+            env->ExceptionClear( );
+        }
+
+        // Aplicar: stats.set(CharacterStat.X, 0) por cada toggle activo.
+        auto setStat = [&](jfieldID field) {
+            if (field == nullptr)
+                return;
+            jobject statObj = env->GetStaticObjectField(s_charStatClass, field);
+            if (!env->ExceptionCheck( ) && statObj != nullptr) {
+                env->CallBooleanMethod(statsObj, s_setStatMethod, statObj, 0.0f);
+                env->ExceptionClear( );
+                env->DeleteLocalRef(statObj);
+            } else {
+                env->ExceptionClear( );
+            }
+        };
+
+        if (bNoBadMoodlesPanic)
+            setStat(s_panicField);
+        if (bNoBadMoodlesStress) {
+            // El moodle STRESS usa getNicotineStress() = STRESS + NICOTINE_WITHDRAWAL.
+            setStat(s_stressField);
+            setStat(s_nicotineField);
+        }
+        if (bNoBadMoodlesBoredom)
+            setStat(s_boredomField);
+        if (bNoBadMoodlesUnhappiness)
+            setStat(s_unhappinessField);
+        if (bNoBadMoodlesDrunk)
+            setStat(s_intoxicationField);
+        if (bNoBadMoodlesDiscomfort)
+            setStat(s_discomfortField);
+        if (bNoBadMoodlesTired)
+            setStat(s_fatigueField);
+        if (bNoBadMoodlesHungry)
+            setStat(s_hungerField);
+        if (bNoBadMoodlesThirsty)
+            setStat(s_thirstField);
+        if (bNoBadMoodlesPain)
+            setStat(s_painField);
+        if (bNoBadMoodlesWet)
+            setStat(s_wetnessField);
+        if (bNoBadMoodlesSick)
+            setStat(s_sicknessField);
+
+        env->DeleteLocalRef(statsObj);
+    }
+
+    // Motor Siempre Encendido: fuerza el estado del motor del vehiculo del jugador
+    // local a Running sin pasar por tryStartEngine (salta todos los gates: condicion,
+    // combustible, bateria, llave). Ademas repara la condicion de la pieza Engine a 100
+    // (elimina el auto-stall en singleplayer). En MP el server es autoritativo para el
+    // estado del motor, pero la FISICA del vehiculo se simula en el client y el server
+    // la acepta con solo hasAuthorization (sin validar motor/combustible) => el coche
+    // se mueve para todos. Indetectable por anticheat automatico.
+    void ApplyVehicleAlwaysRun(JNIEnv* env) {
+        static bool s_wasOn = false;
+        if (!bVehicleAlwaysRun && !s_wasOn)
+            return;
+
+        static jclass s_isoPlayerClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jmethodID s_getVehicleMethod = nullptr;
+        static jclass s_baseVehicleClass = nullptr;
+        static jmethodID s_getPartByIdMethod = nullptr;
+        static jmethodID s_setConditionMethod = nullptr;
+        static jmethodID s_isEngineRunningMethod = nullptr;
+        static jmethodID s_engineDoRunningMethod = nullptr;
+
+        if (s_isoPlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getInstanceMethod == nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_getVehicleMethod == nullptr) {
+            s_getVehicleMethod = env->GetMethodID(s_isoPlayerClass, "getVehicle", "()Lzombie/vehicles/BaseVehicle;");
+            if (env->ExceptionCheck( ) || s_getVehicleMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject playerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck( ) || playerObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        jobject vehicleObj = env->CallObjectMethod(playerObj, s_getVehicleMethod);
+        env->DeleteLocalRef(playerObj);
+        if (env->ExceptionCheck( ) || vehicleObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_baseVehicleClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/vehicles/BaseVehicle");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(vehicleObj);
+                s_wasOn = false;
+                return;
+            }
+            s_baseVehicleClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getPartByIdMethod == nullptr) {
+            s_getPartByIdMethod = env->GetMethodID(s_baseVehicleClass, "getPartById", "(Ljava/lang/String;)Lzombie/vehicles/VehiclePart;");
+            if (env->ExceptionCheck( ) || s_getPartByIdMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getPartByIdMethod = nullptr;
+            }
+        }
+
+        if (s_isEngineRunningMethod == nullptr) {
+            s_isEngineRunningMethod = env->GetMethodID(s_baseVehicleClass, "isEngineRunning", "()Z");
+            if (env->ExceptionCheck( ) || s_isEngineRunningMethod == nullptr) {
+                env->ExceptionClear( );
+                s_isEngineRunningMethod = nullptr;
+            }
+        }
+
+        if (s_engineDoRunningMethod == nullptr) {
+            s_engineDoRunningMethod = env->GetMethodID(s_baseVehicleClass, "engineDoRunning", "()V");
+            if (env->ExceptionCheck( ) || s_engineDoRunningMethod == nullptr) {
+                env->ExceptionClear( );
+                s_engineDoRunningMethod = nullptr;
+            }
+        }
+
+        // Reparar la pieza Engine a condicion 100 (elimina auto-stall en SP).
+        // getPartById("Engine") -> VehiclePart.setCondition(int)
+        if (s_getPartByIdMethod != nullptr) {
+            jstring engineStr = env->NewStringUTF("Engine");
+            if (!env->ExceptionCheck( ) && engineStr != nullptr) {
+                jobject enginePart = env->CallObjectMethod(vehicleObj, s_getPartByIdMethod, engineStr);
+                env->DeleteLocalRef(engineStr);
+                if (!env->ExceptionCheck( ) && enginePart != nullptr) {
+                    if (s_setConditionMethod == nullptr) {
+                        jclass vehiclePartClass = env->GetObjectClass(enginePart);
+                        if (vehiclePartClass != nullptr) {
+                            s_setConditionMethod = env->GetMethodID(vehiclePartClass, "setCondition", "(I)V");
+                            env->ExceptionClear( );
+                            env->DeleteLocalRef(vehiclePartClass);
+                        }
+                    }
+                    if (s_setConditionMethod != nullptr) {
+                        env->CallVoidMethod(enginePart, s_setConditionMethod, 100);
+                        env->ExceptionClear( );
+                    }
+                    env->DeleteLocalRef(enginePart);
+                } else {
+                    env->ExceptionClear( );
+                }
+            } else {
+                env->ExceptionClear( );
+            }
+        }
+
+        // Forzar el estado a Running si no lo esta.
+        if (s_isEngineRunningMethod != nullptr && s_engineDoRunningMethod != nullptr) {
+            jboolean running = env->CallBooleanMethod(vehicleObj, s_isEngineRunningMethod);
+            env->ExceptionClear( );
+            if (!running) {
+                env->CallVoidMethod(vehicleObj, s_engineDoRunningMethod);
+                env->ExceptionClear( );
+            }
+        }
+
+        env->DeleteLocalRef(vehicleObj);
+
+        s_wasOn = bVehicleAlwaysRun;
+    }
+
     void RenderRadar( ) {
         if (!bEnableRadar)
             return;
@@ -1026,8 +1986,66 @@ namespace ESPRadar {
         // Set the background color to be fully transparent for the window itself
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 
-        ImGui::SetNextWindowSize(ImVec2(220, 240), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("2D Radar", &bEnableRadar, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        // Estado de colapso: guardamos el tamano que tenia el radar al colapsar para
+        // restaurarlo al expandir. Solo se fuerza FirstUseEver (220x240) la primera vez.
+        static ImVec2 s_restoredSize(220.0f, 240.0f);
+        static bool s_wasMinimized = false;
+        static bool s_restoring = false;
+        if (bRadarMinimized && !s_wasMinimized) {
+            if (ImGuiWindow* cw = ImGui::FindWindowByName("2D Radar"))
+                if (cw->Size.x > 20.0f && cw->Size.y > 20.0f)
+                    s_restoredSize = cw->Size;
+            s_wasMinimized = true;
+        } else if (!bRadarMinimized && s_wasMinimized) {
+            s_restoring = true;
+            s_wasMinimized = false;
+        }
+
+        const float gripSize = ImGui::GetFrameHeight( );
+        const float kResizeGripZone = 20.0f;
+
+        // Modo colapsado: barrita pequena que solo muestra el grip "≡" (doble clic
+        // para expandir, arrastre para mover). Sin hole: el grip debe ser interactivo.
+        if (bRadarMinimized) {
+            ImGui::SetNextWindowSize(ImVec2(gripSize + 8.0f, gripSize + 8.0f), ImGuiCond_Always);
+            ImGuiWindowFlags cflags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoDecoration |
+                                      ImGuiWindowFlags_NoResize;
+            if (ImGui::Begin("2D Radar", &bEnableRadar, cflags)) {
+                ImGuiWindow* win = ImGui::GetCurrentWindow( );
+                ImDrawList* draw = ImGui::GetWindowDrawList( );
+                ImVec2 gripMin = win->Pos;
+                ImVec2 gripMax(gripMin.x + win->Size.x, gripMin.y + win->Size.y);
+                draw->AddRectFilled(gripMin, gripMax, ImColor(20, 20, 20, 200), 4.0f);
+                const float lw = 8.0f;
+                const float ly = win->Size.y * 0.5f;
+                for (int i = -1; i <= 1; i++) {
+                    float y = gripMin.y + ly + static_cast<float>(i) * 3.0f;
+                    float x0 = gripMin.x + (win->Size.x - lw) * 0.5f;
+                    draw->AddLine(ImVec2(x0, y), ImVec2(x0 + lw, y), ImColor(220, 220, 220, 200), 1.2f);
+                }
+                ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+                ImGui::InvisibleButton("##RadarGripBtn", win->Size);
+                if (ImGui::IsItemHovered( ) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                    bRadarMinimized = false;
+                if (ImGui::IsItemActive( ) && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                    ImVec2 delta = ImGui::GetIO( ).MouseDelta;
+                    ImVec2 np(win->Pos.x + delta.x, win->Pos.y + delta.y);
+                    ImGui::SetWindowPos(np);
+                }
+            }
+            ImGui::End( );
+            ImGui::PopStyleColor( );
+            return;
+        }
+
+        if (s_restoring) {
+            ImGui::SetNextWindowSize(s_restoredSize, ImGuiCond_Always);
+            s_restoring = false;
+        } else {
+            ImGui::SetNextWindowSize(ImVec2(220, 240), ImGuiCond_FirstUseEver);
+        }
+        if (!ImGui::Begin("2D Radar", &bEnableRadar, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoTitleBar)) {
             ImGui::End( );
             ImGui::PopStyleColor( );
             return;
@@ -1036,25 +2054,159 @@ namespace ESPRadar {
         ImDrawList* draw = ImGui::GetWindowDrawList( );
         ImVec2 winPos = ImGui::GetWindowPos( );
         ImVec2 winSize = ImGui::GetWindowSize( );
+        ImGuiWindow* win = ImGui::GetCurrentWindow( );
 
-        float contentTop = winPos.y + ImGui::GetFrameHeight( );
-        float contentHeight = winSize.y - ImGui::GetFrameHeight( );
+        // Hit-test hole sobre el cuerpo del radar: clics/scroll pasan al juego.
+        // Interactivos: el grip "≡" (esquina superior izquierda) y la esquina
+        // inferior derecha (resize grip). Sin barra de titulos: el grip mueve.
+        if (winSize.x > gripSize + kResizeGripZone && winSize.y > kResizeGripZone) {
+            ImVec2 holePos(winPos.x + gripSize, winPos.y);
+            ImVec2 holeSize(winSize.x - gripSize - kResizeGripZone, winSize.y - kResizeGripZone);
+            ImGui::SetWindowHitTestHole(ImGui::GetCurrentWindow( ), holePos, holeSize);
+        }
+
+        // Grip "≡" en la esquina superior izquierda: arrastrar mueve el radar,
+        // doble clic lo colapsa a la barrita (bRadarMinimized).
+        {
+            ImVec2 gripMin = win->Pos;
+            ImVec2 gripMax(gripMin.x + gripSize, gripMin.y + gripSize);
+            draw->AddRectFilled(gripMin, gripMax, ImColor(20, 20, 20, 180), 4.0f);
+            const float lw = 8.0f;
+            const float ly = gripSize * 0.5f;
+            for (int i = -1; i <= 1; i++) {
+                float y = gripMin.y + ly + static_cast<float>(i) * 3.0f;
+                float x0 = gripMin.x + (gripSize - lw) * 0.5f;
+                draw->AddLine(ImVec2(x0, y), ImVec2(x0 + lw, y), ImColor(220, 220, 220, 200), 1.2f);
+            }
+            ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+            ImGui::InvisibleButton("##RadarGripBtn", ImVec2(gripSize, gripSize));
+            if (ImGui::IsItemHovered( ) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                bRadarMinimized = true;
+            if (ImGui::IsItemActive( ) && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                ImVec2 delta = ImGui::GetIO( ).MouseDelta;
+                ImVec2 np(win->Pos.x + delta.x, win->Pos.y + delta.y);
+                ImGui::SetWindowPos(np);
+            }
+        }
+
+        float contentTop = winPos.y;
+        float contentHeight = winSize.y;
         ImVec2 center = ImVec2(winPos.x + winSize.x * 0.5f, contentTop + contentHeight * 0.5f);
         float radius = (std::min)(winSize.x * 0.45f, contentHeight * 0.45f);
 
-        // Draw radar background circle & grid lines (Made more transparent: alpha 220 -> 140)
-        draw->AddCircleFilled(center, radius, ImColor(20, 20, 20, 140));
-        draw->AddCircle(center, radius, ImColor(200, 40, 40, 255), 32, 2.0f);
-        draw->AddCircle(center, radius * 0.66f, ImColor(80, 80, 80, 150), 32, 1.0f);
-        draw->AddCircle(center, radius * 0.33f, ImColor(80, 80, 80, 150), 32, 1.0f);
+        // Radar global opacity (0..1) scales every element's alpha
+        const float op = std::clamp(fRadarOpacity, 0.0f, 1.0f);
+        auto A = [op](int alpha) { return static_cast<int>(alpha * op); };
 
-        // Crosshair lines
-        draw->AddLine(ImVec2(center.x - radius, center.y), ImVec2(center.x + radius, center.y), ImColor(80, 80, 80, 180));
-        draw->AddLine(ImVec2(center.x, center.y - radius), ImVec2(center.x, center.y + radius), ImColor(80, 80, 80, 180));
+        // Draw radar background circle & grid lines (Made more transparent: alpha 220 -> 140)
+        draw->AddCircleFilled(center, radius, ImColor(20, 20, 20, A(140)));
+        draw->AddCircle(center, radius, ImColor(200, 40, 40, A(255)), 32, 2.0f);
+        draw->AddCircle(center, radius * 0.66f, ImColor(80, 80, 80, A(150)), 32, 1.0f);
+        draw->AddCircle(center, radius * 0.33f, ImColor(80, 80, 80, A(150)), 32, 1.0f);
+
+        // Crosshair lines. En modo isometrico los ejes pasan por las etiquetas
+        // de la brujula (direcciones iso kX/kY), no por diagonales a 45°.
+        if (bRadarIsometric) {
+            const float kX = 0.894f, kY = 0.447f;
+            draw->AddLine(ImVec2(center.x - kX * radius, center.y - kY * radius), ImVec2(center.x + kX * radius, center.y + kY * radius), ImColor(80, 80, 80, A(180)));
+            draw->AddLine(ImVec2(center.x - kX * radius, center.y + kY * radius), ImVec2(center.x + kX * radius, center.y - kY * radius), ImColor(80, 80, 80, A(180)));
+        } else {
+            draw->AddLine(ImVec2(center.x - radius, center.y), ImVec2(center.x + radius, center.y), ImColor(80, 80, 80, A(180)));
+            draw->AddLine(ImVec2(center.x, center.y - radius), ImVec2(center.x, center.y + radius), ImColor(80, 80, 80, A(180)));
+        }
+
+        // Regla de distancia (metros): ticks a lo largo de los dos ejes del crosshair,
+        // en los 4 cuadrantes. Conversión: px = t * fRadarScale => t tiles (≈ t metros).
+        // Paso adaptativo para no amontonarlas. El valor de cada tick se indica en un
+        // único texto anclado a la etiqueta N de la brújula (abajo).
+        {
+            int paso = 5;
+            while (static_cast<float>(paso) * fRadarScale < 14.0f)
+                paso *= 2;
+
+            auto drawTick = [&](ImVec2 tp, ImVec2 perp) {
+                float tickLen = 2.0f;
+                draw->AddLine(ImVec2(tp.x - perp.x * tickLen, tp.y - perp.y * tickLen),
+                              ImVec2(tp.x + perp.x * tickLen, tp.y + perp.y * tickLen), ImColor(200, 200, 200, A(200)));
+            };
+
+            float rulerMax = radius - 20.0f;
+            for (int t = paso; static_cast<float>(t) * fRadarScale < rulerMax; t += paso) {
+                float d = static_cast<float>(t) * fRadarScale;
+                if (bRadarIsometric) {
+                    const float kX = 0.894f, kY = 0.447f;
+                    // Eje E-O (mundo X): perpendicular (-kY,kX) — ambos sentidos
+                    drawTick(ImVec2(center.x + kX * d, center.y + kY * d), ImVec2(-kY, kX));
+                    drawTick(ImVec2(center.x - kX * d, center.y - kY * d), ImVec2(-kY, kX));
+                    // Eje N-S (mundo Y): perpendicular (kY,kX) — ambos sentidos
+                    drawTick(ImVec2(center.x + kX * d, center.y - kY * d), ImVec2(kY, kX));
+                    drawTick(ImVec2(center.x - kX * d, center.y + kY * d), ImVec2(kY, kX));
+                } else {
+                    // Eje horizontal (E-O): perpendicular vertical — ambos sentidos
+                    drawTick(ImVec2(center.x + d, center.y), ImVec2(0.0f, 1.0f));
+                    drawTick(ImVec2(center.x - d, center.y), ImVec2(0.0f, 1.0f));
+                    // Eje vertical (N-S): perpendicular horizontal — ambos sentidos
+                    drawTick(ImVec2(center.x, center.y - d), ImVec2(1.0f, 0.0f));
+                    drawTick(ImVec2(center.x, center.y + d), ImVec2(1.0f, 0.0f));
+                }
+            }
+
+            // Texto único con el valor de cada tick, anclado a la etiqueta N de la brújula.
+            float nLabelR = radius - 16.0f;
+            float nDirX, nDirY;
+            if (bRadarIsometric) {
+                nDirX = 0.894f;
+                nDirY = -0.447f;
+            } else {
+                nDirX = 0.0f;
+                nDirY = -1.0f;
+            }
+            ImVec2 nAnchor = ImVec2(center.x + nDirX * nLabelR, center.y + nDirY * nLabelR);
+            // Desplazar hacia el centro para no tapar el circulo de la N
+            ImVec2 nTextPos = ImVec2(center.x + nDirX * (nLabelR - 24.0f), center.y + nDirY * (nLabelR - 24.0f));
+            char lbl[32];
+            snprintf(lbl, sizeof(lbl), "1 tick = %dm", paso);
+            ImVec2 ts = ImGui::CalcTextSize(lbl);
+            ImVec2 boxMin = ImVec2(nTextPos.x - ts.x * 0.5f - 4.0f, nTextPos.y - ts.y * 0.5f - 2.0f);
+            ImVec2 boxMax = ImVec2(nTextPos.x + ts.x * 0.5f + 4.0f, nTextPos.y + ts.y * 0.5f + 2.0f);
+            draw->AddRectFilled(boxMin, boxMax, ImColor(0, 0, 0, A(190)), 3.0f);
+            draw->AddText(ImVec2(nTextPos.x - ts.x * 0.5f, nTextPos.y - ts.y * 0.5f), ImColor(200, 220, 255, A(240)), lbl);
+            (void)nAnchor;
+        }
+
+        // Brújula del radar: etiquetas N/E/S/O en las posiciones correspondientes.
+        // En modo isometrico el norte del mundo cae arriba-derecha (0.894r, -0.447r);
+        // en top-down el norte es arriba.
+        {
+            struct CompassCardinal {
+                const char* label;
+                float nx, ny; // direccion unitaria en pantalla del radar
+            };
+            CompassCardinal cards[4];
+            if (bRadarIsometric) {
+                const float kX = 0.894f, kY = 0.447f;
+                cards[0] = { "N",  kX, -kY };
+                cards[1] = { "E",  kX,  kY };
+                cards[2] = { "S", -kX,  kY };
+                cards[3] = { "O", -kX, -kY };
+            } else {
+                cards[0] = { "N",  0.0f, -1.0f };
+                cards[1] = { "E",  1.0f,  0.0f };
+                cards[2] = { "S",  0.0f,  1.0f };
+                cards[3] = { "O", -1.0f,  0.0f };
+            }
+            float labelR = radius - 16.0f;
+            for (int i = 0; i < 4; i++) {
+                ImVec2 lp = ImVec2(center.x + cards[i].nx * labelR, center.y + cards[i].ny * labelR);
+                ImVec2 ts = ImGui::CalcTextSize(cards[i].label);
+                draw->AddCircleFilled(lp, 10.0f, ImColor(0, 0, 0, A(170)));
+                draw->AddText(ImVec2(lp.x - ts.x * 0.5f, lp.y - ts.y * 0.5f), ImColor(180, 220, 255, A(255)), cards[i].label);
+            }
+        }
 
         // Draw Local Player dot (Center)
-        draw->AddCircleFilled(center, 4.0f, ImColor(255, 255, 255, 255));
-        draw->AddCircle(center, 6.0f, ImColor(0, 255, 100, 255), 12, 1.5f);
+        draw->AddCircleFilled(center, 4.0f, ImColor(255, 255, 255, A(255)));
+        draw->AddCircle(center, 6.0f, ImColor(0, 255, 100, A(255)), 12, 1.5f);
 
         // Copy entities safely
         std::vector<TargetEntity> entitiesCopy;
@@ -1070,9 +2222,16 @@ namespace ESPRadar {
                 float dx = ent.x - localPosCopy.x;
                 float dy = ent.y - localPosCopy.y;
 
-                // Map to radar screen coords
-                float rx = dx * fRadarScale;
-                float ry = dy * fRadarScale;
+                // Map to radar screen coords. En modo isometrico se usa la misma
+                // proyeccion del juego (norte arriba-derecha, proporcion 2:1).
+                float rx, ry;
+                if (bRadarIsometric) {
+                    rx = (dx - dy) * fRadarScale;
+                    ry = (dx + dy) * (fRadarScale * 0.5f);
+                } else {
+                    rx = dx * fRadarScale;
+                    ry = dy * fRadarScale;
+                }
 
                 float distFromCenter = std::sqrt(rx * rx + ry * ry);
                 if (distFromCenter > radius - 5.0f) {
@@ -1082,7 +2241,7 @@ namespace ESPRadar {
                 }
 
                 ImVec2 dotPos = ImVec2(center.x + rx, center.y + ry);
-                ImU32 dotColor = ent.isPlayer ? ImColor(50, 150, 255, 255) : (ent.isItem ? ImColor(255, 200, 0, 255) : ImColor(240, 50, 50, 240));
+                ImU32 dotColor = ent.isPlayer ? ImColor(50, 150, 255, A(255)) : (ent.isItem ? ImColor(255, 200, 0, A(255)) : ImColor(240, 50, 50, A(240)));
                 float dotSize = ent.isItem ? 2.0f : 3.5f;
 
                 draw->AddCircleFilled(dotPos, dotSize, dotColor);
@@ -1091,15 +2250,10 @@ namespace ESPRadar {
                     if (!ent.equippedWeapon.empty( )) {
                         drawText += " [" + ent.equippedWeapon + "]";
                     }
-                    draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(200, 230, 255, 255), drawText.c_str( ));
+                    draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(200, 230, 255, A(255)), drawText.c_str( ));
                 }
             }
         }
-
-        // Radar Controls
-        ImGui::SetCursorPos(ImVec2(10, winSize.y - 25));
-        ImGui::SetNextItemWidth(winSize.x - 20);
-        ImGui::SliderFloat("##Zoom", &fRadarScale, 1.0f, 8.0f, "Zoom: %.1fx");
 
         ImGui::End( );
         ImGui::PopStyleColor( );
@@ -1111,7 +2265,6 @@ namespace ESPRadar {
 
         ImDrawList* draw = ImGui::GetBackgroundDrawList( );
         ImVec2 screenSize = ImGui::GetIO( ).DisplaySize;
-        ImVec2 screenCenter = ImVec2(screenSize.x * 0.5f, screenSize.y * 0.5f);
 
         std::vector<TargetEntity> entitiesCopy;
         std::vector<ContainerItemData> containerItemsCopy;
@@ -1134,15 +2287,14 @@ namespace ESPRadar {
             if (ent.isItem && !bEnableItems)
                 continue;
 
-            float dx = ent.x - localPosCopy.x;
-            float dy = ent.y - localPosCopy.y;
-            float dz = ent.z - localPosCopy.z;
+            float screenZ = localPosCopy.z;
 
-            // Project Isometric coordinates to screen-space delta
-            float screenDx = (dx - dy) * 32.0f * fZoomFactor;
-            float screenDy = (dx + dy) * 16.0f * fZoomFactor - (dz * 32.0f * fZoomFactor);
+            // Project world -> window px using the game camera (offsets + zoom)
+            float invZoom = (1.0f / fZoomFactor) * fESPScreenScale;
+            float wx = (ent.x - ent.y) * 64.0f - g_CameraOffX;
+            float wy = (ent.x + ent.y) * 32.0f - (ent.z - screenZ) * 192.0f - g_CameraOffY;
 
-            ImVec2 entScreenPos = ImVec2(screenCenter.x + screenDx, screenCenter.y + screenDy);
+            ImVec2 entScreenPos = ImVec2(wx * invZoom, wy * invZoom);
 
             if (entScreenPos.x < -50.0f || entScreenPos.x > screenSize.x + 50.0f ||
                 entScreenPos.y < -50.0f || entScreenPos.y > screenSize.y + 50.0f)
@@ -1161,6 +2313,18 @@ namespace ESPRadar {
                 draw->AddRect(ImVec2(boxMin.x - 1, boxMin.y - 1), ImVec2(boxMax.x + 1, boxMax.y + 1), ImColor(0, 0, 0, 160), 0.0f, 0, 1.0f);
             }
 
+            if (bESPShowHealth && !ent.isItem) {
+                float healthRatio = ent.isPlayer
+                    ? ent.health / 100.0f
+                    : ent.health / fZombieMaxHealth;
+                healthRatio = std::clamp(healthRatio, 0.0f, 1.0f);
+
+                ImU32 healthColor = ImColor::HSV(healthRatio * 0.33f, 0.85f, 0.95f);
+                float barY = boxMin.y - 5.0f;
+                draw->AddRectFilled(ImVec2(boxMin.x, barY), ImVec2(boxMax.x, barY + 3.0f), ImColor(0, 0, 0, 180));
+                draw->AddRectFilled(ImVec2(boxMin.x, barY), ImVec2(boxMin.x + boxWidth * healthRatio, barY + 3.0f), healthColor);
+            }
+
             if (bESPShowDistance) {
                 char distText[128];
                 if (ent.isPlayer && !ent.equippedWeapon.empty( )) {
@@ -1174,14 +2338,13 @@ namespace ESPRadar {
 
         if (bEnableItems) {
             for (const auto& cItem : containerItemsCopy) {
-                float dx = cItem.x - localPosCopy.x;
-                float dy = cItem.y - localPosCopy.y;
-                float dz = cItem.z - localPosCopy.z;
+                float screenZ = localPosCopy.z;
 
-                float screenDx = (dx - dy) * 32.0f * fZoomFactor;
-                float screenDy = (dx + dy) * 16.0f * fZoomFactor - (dz * 32.0f * fZoomFactor);
+                float invZoom = (1.0f / fZoomFactor) * fESPScreenScale;
+                float wx = (cItem.x - cItem.y) * 64.0f - g_CameraOffX;
+                float wy = (cItem.x + cItem.y) * 32.0f - (cItem.z - screenZ) * 192.0f - g_CameraOffY;
 
-                ImVec2 entScreenPos = ImVec2(screenCenter.x + screenDx, screenCenter.y + screenDy);
+                ImVec2 entScreenPos = ImVec2(wx * invZoom, wy * invZoom);
 
                 if (entScreenPos.x < -50.0f || entScreenPos.x > screenSize.x + 50.0f ||
                     entScreenPos.y < -50.0f || entScreenPos.y > screenSize.y + 50.0f)
@@ -1210,7 +2373,7 @@ namespace ESPRadar {
     }
 
     void RenderOverlay( ) {
-        if (!bEnableHUDOverlay)
+        if (!g_DevMode || !bEnableHUDOverlay)
             return;
 
         PlayerPos localPosCopy;
@@ -1336,6 +2499,12 @@ namespace ESPRadar {
                 } else {
                     ImGui::TextDisabled("  Always Headshot: OFF");
                 }
+                if (ESPRadar::bAlwaysHit) {
+                    const char* hitState = g_JNIDebug.alwaysHitActive ? "OK (getValue = true)" : "FAIL (getValue = false)";
+                    ImGui::TextColored(g_JNIDebug.alwaysHitActive ? ImVec4(0.2f, 1.0f, 0.2f, 1.0f) : ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Always Hit: %s", hitState);
+                } else {
+                    ImGui::TextDisabled("  Always Hit: OFF");
+                }
                 if (!g_JNIDebug.lastException.empty( )) {
                     ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Last Ex: %s", g_JNIDebug.lastException.c_str( ));
                 }
@@ -1352,5 +2521,180 @@ namespace ESPRadar {
             }
         }
         ImGui::End( );
+    }
+
+    void RenderItemsWindow( ) {
+        if (!bShowItemsWindow)
+            return;
+
+        std::vector<ContainerItemData> containerItemsCopy;
+        {
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            containerItemsCopy = g_ContainerItems;
+        }
+
+        ImGuiViewport* vp = ImGui::GetMainViewport( );
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 15.0f, vp->WorkPos.y + 15.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                                 ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoFocusOnAppearing |
+                                 ImGuiWindowFlags_NoNav |
+                                 ImGuiWindowFlags_NoBackground |
+                                 ImGuiWindowFlags_NoScrollbar |
+                                 ImGuiWindowFlags_NoScrollWithMouse;
+
+        // Al maximizar la ventana permite scroll interno solo si la lista es enorme.
+        if (bItemsWindowExpanded)
+            flags &= ~(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+        // En modo expandido limita el tamano para que el scroll interno funcione
+        // (sin esto AlwaysAutoResize haria la ventana mas grande que la pantalla).
+        if (bItemsWindowExpanded) {
+            ImVec2 maxSz(vp->WorkSize.x * 0.5f, vp->WorkSize.y * 0.8f);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(120.0f, 40.0f), maxSz);
+        }
+
+        if (ImGui::Begin("##NearbyItemsWindow", nullptr, flags)) {
+            ImGuiWindow* win = ImGui::GetCurrentWindow( );
+
+            // Hit-test hole sobre el cuerpo (la lista de items): los clics y el
+            // scroll pasan al juego. Solo el grip (esquina superior izquierda)
+            // queda interactivo. En modo expandido NO se aplica el hole para que
+            // el scroll interno de la lista funcione (estado temporal y explicito).
+            const float gripSize = ImGui::GetFrameHeight( );
+            if (!bItemsWindowExpanded) {
+                ImVec2 holePos(win->Pos.x + gripSize, win->Pos.y);
+                ImVec2 holeSize(win->Size.x - gripSize, win->Size.y);
+                if (holeSize.x > 0.0f && holeSize.y > 0.0f)
+                    ImGui::SetWindowHitTestHole(win, holePos, holeSize);
+            }
+
+            ImGui::PushID("##ItemsGrip");
+
+            // Grip de arrastre: pequeño cuadrito en la esquina superior izquierda
+            // con icono "≡" (3 líneas). Permite mover la ventana y, con doble clic,
+            // alternar entre lista compacta y expandida.
+            ImVec2 gripMin = win->Pos;
+            ImVec2 gripMax(gripMin.x + gripSize, gripMin.y + gripSize);
+            ImDrawList* draw = ImGui::GetWindowDrawList( );
+            draw->AddRectFilled(gripMin, gripMax, ImColor(20, 20, 20, 180), 4.0f);
+            const float lw = 8.0f;
+            const float ly = gripSize * 0.5f;
+            for (int i = -1; i <= 1; i++) {
+                float y = gripMin.y + ly + static_cast<float>(i) * 3.0f;
+                float x0 = gripMin.x + (gripSize - lw) * 0.5f;
+                draw->AddLine(ImVec2(x0, y), ImVec2(x0 + lw, y), ImColor(220, 220, 220, 200), 1.2f);
+            }
+
+            ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+            ImGui::InvisibleButton("##ItemsGripBtn", ImVec2(gripSize, gripSize));
+            if (ImGui::IsItemHovered( ) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                bItemsWindowExpanded = !bItemsWindowExpanded;
+            if (ImGui::IsItemActive( ) && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                ImVec2 delta = ImGui::GetIO( ).MouseDelta;
+                ImVec2 np(win->Pos.x + delta.x, win->Pos.y + delta.y);
+                ImGui::SetWindowPos(np);
+            }
+            ImGui::PopID( );
+
+            // Título al lado del grip
+            ImGui::SameLine( );
+            ImGui::TextColored(ImVec4(0.82f, 0.16f, 0.14f, 1.0f), "Nearby Items (%d)", (int)containerItemsCopy.size( ));
+
+            // Modo expandido: muestra todos los items; modo compacto: primeros 8.
+            const int kCompactMax = 8;
+            const int visible = (std::min)((int)containerItemsCopy.size( ), bItemsWindowExpanded ? (int)containerItemsCopy.size( ) : kCompactMax);
+
+            if (!containerItemsCopy.empty( )) {
+                const int columns = 2;
+                const int rows = (int)std::ceil((double)visible / (double)columns);
+
+                if (ImGui::BeginTable("##itemsTable", columns, ImGuiTableFlags_NoPadInnerX | ImGuiTableFlags_NoPadOuterX)) {
+                    for (int r = 0; r < rows; r++) {
+                        ImGui::TableNextRow( );
+
+                        ImGui::TableSetColumnIndex(0);
+                        if (r < (int)containerItemsCopy.size( )) {
+                            ImGui::Text("  - %s", containerItemsCopy[r].itemName.c_str( ));
+                            ImGui::SameLine( );
+                            ImGui::TextDisabled("(%.1fm)", containerItemsCopy[r].distance);
+                        }
+
+                        ImGui::TableSetColumnIndex(1);
+                        int idx = r + rows;
+                        if (idx < (int)containerItemsCopy.size( ) && idx < visible) {
+                            ImGui::Text("  - %s", containerItemsCopy[idx].itemName.c_str( ));
+                            ImGui::SameLine( );
+                            ImGui::TextDisabled("(%.1fm)", containerItemsCopy[idx].distance);
+                        }
+                    }
+                    ImGui::EndTable( );
+                }
+
+                // Aviso de lista recortada en modo compacto
+                if (!bItemsWindowExpanded && (int)containerItemsCopy.size( ) > kCompactMax) {
+                    ImGui::TextDisabled("  +%d mas (doble clic en el grip para expandir)", (int)containerItemsCopy.size( ) - kCompactMax);
+                }
+            } else {
+                ImGui::TextDisabled("  No items nearby");
+            }
+        }
+        ImGui::End( );
+
+        ImGui::PopStyleVar( );
+    }
+
+    // Brújula en pantalla: proyecta los puntos cardinales (N/E/S/O) alrededor del
+    // jugador local usando la misma proyección iso del ESP, de modo que las marcas
+    // quedan ancladas al mundo y permiten dar instrucciones de dirección ("están al norte").
+    void RenderScreenCompass( ) {
+        if (!bScreenCompass)
+            return;
+
+        ImDrawList* draw = ImGui::GetBackgroundDrawList( );
+        ImVec2 screenSize = ImGui::GetIO( ).DisplaySize;
+
+        PlayerPos localPosCopy;
+        {
+            std::lock_guard<std::mutex> lock(g_DataMutex);
+            localPosCopy = g_LocalPlayerPos;
+        }
+        if (!localPosCopy.valid)
+            return;
+
+        float invZoom = (1.0f / fZoomFactor) * fESPScreenScale;
+        const float kDist = 10.0f; // tiles alrededor del jugador
+
+        struct Cardinal { const char* label; float dx, dy; };
+        Cardinal cards[4] = {
+            { "N",  0.0f, -kDist },
+            { "E",  kDist, 0.0f  },
+            { "S",  0.0f,  kDist },
+            { "O", -kDist, 0.0f  },
+        };
+
+        const float op = std::clamp(fRadarOpacity, 0.0f, 1.0f);
+        auto A = [op](int alpha) { return static_cast<int>(alpha * op); };
+
+        for (int i = 0; i < 4; i++) {
+            float ex = localPosCopy.x + cards[i].dx;
+            float ey = localPosCopy.y + cards[i].dy;
+            float ez = localPosCopy.z;
+
+            float wx = (ex - ey) * 64.0f - g_CameraOffX;
+            float wy = (ex + ey) * 32.0f - (ez - localPosCopy.z) * 192.0f - g_CameraOffY;
+
+            ImVec2 pos = ImVec2(wx * invZoom, wy * invZoom);
+            if (pos.x < -50.0f || pos.x > screenSize.x + 50.0f ||
+                pos.y < -50.0f || pos.y > screenSize.y + 50.0f)
+                continue;
+
+            ImVec2 ts = ImGui::CalcTextSize(cards[i].label);
+            draw->AddCircleFilled(pos, 12.0f, ImColor(0, 0, 0, A(190)));
+            draw->AddCircle(pos, 12.0f, ImColor(120, 160, 220, A(220)), 16, 1.5f);
+            draw->AddText(ImVec2(pos.x - ts.x * 0.5f, pos.y - ts.y * 0.5f), ImColor(180, 220, 255, A(255)), cards[i].label);
+        }
     }
 } // namespace ESPRadar

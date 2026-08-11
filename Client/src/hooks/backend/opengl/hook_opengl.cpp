@@ -17,6 +17,9 @@
 #include "../../hooks.hpp"
 #include "../../../gui/fonts.hpp"
 
+#include "../../../sdk/globals.hpp"
+#include "../../../sdk/esp_radar.hpp"
+
 #include "../../../menu/menu.hpp"
 
 static std::add_pointer_t<BOOL WINAPI(HDC)> oWglSwapBuffers;
@@ -33,6 +36,26 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
         ImGui::Render( );
         
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData( ));
+    }
+
+    // Vision 360: mantener forzado cada frame desde el hilo principal Java (render).
+    // ApplyVision360() hace early-exit si esta apagado y nunca estuvo encendido, y
+    // restaura el campo real en la transicion OFF.
+    if (!H::bShuttingDown && pJVM != nullptr) {
+        JNIEnv* env = nullptr;
+        if (pJVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
+            ESPRadar::ApplyVision360(env);
+            ESPRadar::ApplyAlwaysHit(env);
+            ESPRadar::ApplyMaxZoom(env);
+            ESPRadar::ApplyZombiesDontAttack(env);
+            ESPRadar::ApplyVehicleAlwaysRun(env);
+        } else if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
+            ESPRadar::ApplyVision360(env);
+            ESPRadar::ApplyAlwaysHit(env);
+            ESPRadar::ApplyMaxZoom(env);
+            ESPRadar::ApplyZombiesDontAttack(env);
+            ESPRadar::ApplyVehicleAlwaysRun(env);
+        }
     }
 
     return oWglSwapBuffers(Hdc);

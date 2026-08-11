@@ -6,5 +6,5 @@ namespace Menu {
     void InitializeContext(HWND hwnd);
     void Render();
 
-    inline bool bShowMenu = true;
+    inline bool bShowMenu = false;
 } // namespace Menu

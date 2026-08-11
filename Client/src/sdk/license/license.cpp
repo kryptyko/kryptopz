@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <charconv>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -174,11 +175,13 @@ namespace KryptopzLicense {
             std::string epochStr = rest.substr(p1 + 1);
             if (outHwid.empty() || epochStr.empty())
                 return false;
-            try {
-                outEpoch = std::stoll(epochStr);
-            } catch (...) {
+
+            // from_chars: sin excepciones (compatible con compilacion /EHs-c- del Injector).
+            const char* begin = epochStr.data();
+            const char* end = begin + epochStr.size();
+            auto res = std::from_chars(begin, end, outEpoch);
+            if (res.ec != std::errc() || res.ptr != end)
                 return false;
-            }
             return true;
         }
     }
@@ -210,30 +213,13 @@ namespace KryptopzLicense {
         return "";
     }
 
-    LicenseResult Validate() {
+    // Valida payload + firma (2 lineas de un license.lic) contra la clave
+    // publica, el HWID local y la fecha. Comparte la logica de Validate().
+    LicenseResult ValidateText(const std::string& payloadRaw, const std::string& sigRaw) {
         LicenseResult result;
-        result.status = LicenseStatus::NO_LICENSE;
 
-        const std::string licensePath = GetLicenseFilePath();
-
-        // Leer el archivo (2 lineas: payload y firma)
-        std::ifstream file(licensePath);
-        if (!file.is_open()) {
-            // Fallback: junto a la DLL
-            std::ifstream fallback(GetDllDirectory() + "license.lic");
-            if (!fallback.is_open())
-                return result;
-            file.swap(fallback);
-        }
-
-        std::string payload;
-        std::string sigB64;
-        if (!std::getline(file, payload) || !std::getline(file, sigB64)) {
-            result.status = LicenseStatus::CORRUPT;
-            return result;
-        }
-        payload = Trim(payload);
-        sigB64 = Trim(sigB64);
+        std::string payload = Trim(payloadRaw);
+        std::string sigB64 = Trim(sigRaw);
 
         // Firma
         std::vector<unsigned char> signature = Base64Decode(sigB64);
@@ -285,6 +271,62 @@ namespace KryptopzLicense {
             WriteLastSeen(now);
 
         result.status = LicenseStatus::VALID;
+        return result;
+    }
+
+    LicenseResult Validate() {
+        LicenseResult result;
+        result.status = LicenseStatus::NO_LICENSE;
+
+        const std::string licensePath = GetLicenseFilePath();
+
+        // Leer el archivo (2 lineas: payload y firma)
+        std::ifstream file(licensePath);
+        if (!file.is_open()) {
+            // Fallback: junto a la DLL
+            std::ifstream fallback(GetDllDirectory() + "license.lic");
+            if (!fallback.is_open())
+                return result;
+            file.swap(fallback);
+        }
+
+        std::string payload;
+        std::string sigB64;
+        if (!std::getline(file, payload) || !std::getline(file, sigB64)) {
+            result.status = LicenseStatus::CORRUPT;
+            return result;
+        }
+
+        return ValidateText(payload, sigB64);
+    }
+
+    LicenseResult WriteLicenseFile(const std::string& content) {
+        // El texto pegado debe traer 2 lineas: payload y firma.
+        std::istringstream ss(content);
+        std::string payload;
+        std::string sigB64;
+        if (!std::getline(ss, payload) || !std::getline(ss, sigB64)) {
+            LicenseResult result;
+            result.status = LicenseStatus::CORRUPT;
+            return result;
+        }
+        LicenseResult result = ValidateText(payload, sigB64);
+        if (result.status != LicenseStatus::VALID)
+            return result;
+
+        // Guardar en la ruta canonica
+        const std::string path = GetLicenseFilePath();
+        std::string dir = path.substr(0, path.find_last_of("\\/"));
+        if (!dir.empty())
+            CreateDirectoryA(dir.c_str(), nullptr);
+
+        std::ofstream out(path, std::ios::out | std::ios::trunc);
+        if (!out.is_open()) {
+            result.status = LicenseStatus::CORRUPT;
+            return result;
+        }
+        out << Trim(payload) << "\n" << Trim(sigB64) << "\n";
+        out.close();
         return result;
     }
 }
