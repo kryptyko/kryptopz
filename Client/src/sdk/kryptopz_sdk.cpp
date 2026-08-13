@@ -12,29 +12,32 @@
 
 using namespace std;
 using namespace KryptopzJava;
-bool reloaded = false;
 
 bool KryptopzSDK::Bindings::JavaCheck()
 {
-    // JAVA Checks
-    if ((pJVM == nullptr || pJNI == nullptr) || !Player::AttachJVM())
+    // JAVA Checks. pJNI es global pero JNIEnv es por hilo: refrescarlo al env del
+    // hilo ACTUAL en cada llamada (GetEnv, o AttachCurrentThread si es la primera
+    // vez en este hilo). Evita usar el pJNI colgante del hilo de inyeccion que ya
+    // termino (UB / corrupcion del JVM en SetCheatDirect desde el hilo de render).
+    if (pJVM == nullptr)
         return false;
-    return true;
+
+    JNIEnv* env = nullptr;
+    if (pJVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
+        pJNI = env;
+        return true;
+    }
+    if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
+        pJNI = env;
+        return true;
+    }
+    return false;
 }
 
 
 bool KryptopzSDK::Bindings::Player::AttachJVM()
 {
-    if (!reloaded) {
-        std::cout << dye::green("[+]") << " Reloading Java Hook.\n";
-        if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&pJNI), nullptr) != JNI_OK) {
-            std::cout << dye::red("[-]") << " Failed to reload Java Hook.\n";
-            return false;
-        }
-        reloaded = true;
-        std::cout << dye::green("[+]") << " Java Hook Reload OK.\n";
-    }
-    return true;
+    return KryptopzSDK::Bindings::JavaCheck();
 }
 
 

@@ -15,6 +15,29 @@ namespace ESPRadar {
 
     static std::chrono::steady_clock::time_point g_LastUpdate = std::chrono::steady_clock::now( );
 
+    // RAII guard para PushLocalFrame/PopLocalFrame. Garantiza que NINGUN local ref
+    // creado despues del push sobreviva a la funcion (ni siquiera con early-returns).
+    // Previene la fuga de local refs en el hilo del hook (fallback AttachCurrentThread
+    // en hook_opengl.cpp nunca se detacha -> si un ref se pierde, la tabla del hilo
+    // crece indefinidamente hasta OOME "local reference table overflow").
+    class JNILocalFrameGuard {
+    public:
+        explicit JNILocalFrameGuard(JNIEnv* env, jint capacity = 128) : m_env(env), m_pushed(false) {
+            if (m_env != nullptr && m_env->functions->PushLocalFrame(m_env, capacity) == JNI_OK)
+                m_pushed = true;
+        }
+        ~JNILocalFrameGuard( ) {
+            if (m_pushed)
+                m_env->functions->PopLocalFrame(m_env, nullptr);
+        }
+        JNILocalFrameGuard(const JNILocalFrameGuard&) = delete;
+        JNILocalFrameGuard& operator=(const JNILocalFrameGuard&) = delete;
+
+    private:
+        JNIEnv* m_env;
+        bool m_pushed;
+    };
+
     jclass FindClassSafe(JNIEnv* env, const char* name) {
         jclass found = env->FindClass(name);
         if (found != nullptr)
@@ -127,6 +150,10 @@ namespace ESPRadar {
 
         if (!attached)
             return;
+
+        // Blindaje: todo local ref creado en este tick se libera al salir (incl. early-returns).
+        // Capacidad 256: el escaneo de items (1x/s) crea varios refs por cuadricula.
+        JNILocalFrameGuard frameGuard(env, 256);
 
         auto checkException = [env](const char* context = "") {
             if (env->ExceptionCheck( )) {
@@ -1050,6 +1077,12 @@ namespace ESPRadar {
                                     env->DeleteLocalRef(arrayListClass);
                                 if (gridSquareClass)
                                     env->DeleteLocalRef(gridSquareClass);
+                                if (pzArrayListClass)
+                                    env->DeleteLocalRef(pzArrayListClass);
+                                if (isoObjectClass)
+                                    env->DeleteLocalRef(isoObjectClass);
+                                if (itemContainerClass)
+                                    env->DeleteLocalRef(itemContainerClass);
                             }
 
                             // Add cached items to newEntities, updating distance
@@ -1118,6 +1151,9 @@ namespace ESPRadar {
         // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
         if (!bVision360 && !s_wasOn)
             return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
 
         // Cachear clases y fieldID como global refs para no buscar cada frame.
         static jclass s_isoPlayerClass = nullptr;
@@ -1206,6 +1242,9 @@ namespace ESPRadar {
         // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
         if (!bAlwaysHit && !s_wasOn)
             return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
 
         // Cachear clases y fieldID como global refs para no buscar cada frame.
         // Cadena objetivo: DebugOptions.instance.character.debug.alwaysHitTarget
@@ -1397,6 +1436,9 @@ namespace ESPRadar {
         if (!bMaxZoom && !s_wasOn)
             return;
 
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
         // Cachear clases, methodID y fieldID como global refs para no buscar cada frame.
         // Cadena objetivo: Core.getInstance().offscreenBuffer.zoomLevels / zoomedInLevel / zoomedOutLevel
         static jclass s_coreClass = nullptr;
@@ -1500,6 +1542,8 @@ namespace ESPRadar {
         // Nota: este jni.h local no expone SetObjectField/arrays como wrappers,
         // se usa env->functions-> (patron CallStaticFloatMethod en Update()).
         static std::vector<float> s_originalLevels;
+        static jfloatArray s_customArr = nullptr;   // global ref cacheado (reusar por frame)
+        static float s_builtMax = 0.0f;
         if (s_originalLevels.empty( )) {
             jobject original = env->GetObjectField(fboObj, s_zoomLevelsField);
             if (!env->ExceptionCheck( ) && original != nullptr) {
@@ -1518,8 +1562,9 @@ namespace ESPRadar {
         if (bMaxZoom) {
             // Construir (o reusar) el array con el nuevo tope al frente:
             // {fMaxZoomLimit, 2.5, 2.25, ..., 0.25}. Solo se reconstruye si cambia el slider.
+            // El jfloatArray se cachea como global ref y se reusa cada frame (sin NewFloatArray
+            // por frame -> menos GC pressure). Se elimina al reconstruir o al apagar el cheat.
             static std::vector<float> s_customLevels;
-            static float s_builtMax = 0.0f;
             if (s_customLevels.empty( ) || s_builtMax != fMaxZoomLimit) {
                 static const float kDefaultLevels[] = {2.5F, 2.25F, 2.0F, 1.75F, 1.5F, 1.25F, 1.0F, 0.75F, 0.5F, 0.25F};
                 int count = static_cast<int>(sizeof(kDefaultLevels) / sizeof(kDefaultLevels[0]));
@@ -1551,21 +1596,34 @@ namespace ESPRadar {
                 }
 
                 s_builtMax = fMaxZoomLimit;
+
+                // (Re)crear el array cacheado solo cuando cambian los niveles.
+                if (s_customArr != nullptr) {
+                    env->DeleteGlobalRef(s_customArr);
+                    s_customArr = nullptr;
+                }
+                jfloatArray newArr = env->functions->NewFloatArray(env, static_cast<jsize>(s_customLevels.size( )));
+                if (newArr == nullptr || env->ExceptionCheck( )) {
+                    env->ExceptionClear( );
+                    env->DeleteLocalRef(fboObj);
+                    s_wasOn = false;
+                    return;
+                }
+                env->functions->SetFloatArrayRegion(env, newArr, 0, static_cast<jsize>(s_customLevels.size( )), s_customLevels.data( ));
+                env->ExceptionClear( );
+                s_customArr = static_cast<jfloatArray>(env->NewGlobalRef(newArr));
+                env->DeleteLocalRef(newArr);
             }
 
-            jfloatArray arr = env->functions->NewFloatArray(env, static_cast<jsize>(s_customLevels.size( )));
-            if (arr == nullptr || env->ExceptionCheck( )) {
+            // Aplicar el array cacheado cada frame (sin alocar por frame).
+            if (s_customArr != nullptr) {
+                env->functions->SetObjectField(env, fboObj, s_zoomLevelsField, s_customArr);
                 env->ExceptionClear( );
+            } else {
                 env->DeleteLocalRef(fboObj);
                 s_wasOn = false;
                 return;
             }
-            env->functions->SetFloatArrayRegion(env, arr, 0, static_cast<jsize>(s_customLevels.size( )), s_customLevels.data( ));
-            env->ExceptionClear( );
-
-            env->functions->SetObjectField(env, fboObj, s_zoomLevelsField, arr);
-            env->ExceptionClear( );
-            env->DeleteLocalRef(arr);
 
             // Auto-zoom (vehiculo/ajuste) usa zoomedOutLevel = zoomLevels[0].
             if (s_zoomedOutLevelField != nullptr) {
@@ -1597,6 +1655,11 @@ namespace ESPRadar {
             }
         } else if (!s_originalLevels.empty( )) {
             // Transicion OFF: restaurar el array original y el auto-zoom real.
+            // Liberar el global ref cacheado (el juego pasa a usar su array original).
+            if (s_customArr != nullptr) {
+                env->DeleteGlobalRef(s_customArr);
+                s_customArr = nullptr;
+            }
             jfloatArray origArr = env->functions->NewFloatArray(env, static_cast<jsize>(s_originalLevels.size( )));
             if (origArr != nullptr && !env->ExceptionCheck( )) {
                 env->functions->SetFloatArrayRegion(env, origArr, 0, static_cast<jsize>(s_originalLevels.size( )), s_originalLevels.data( ));
@@ -1650,6 +1713,9 @@ namespace ESPRadar {
         if (!bZombiesDontAttack && !s_wasOn)
             return;
 
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
         static jclass s_sysDisablerClass = nullptr;
         static jfieldID s_zombiesDontAttackField = nullptr;
 
@@ -1702,6 +1768,10 @@ namespace ESPRadar {
             && !bNoBadMoodlesPain && !bNoBadMoodlesWet && !bNoBadMoodlesSick) {
             return;
         }
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        // Nota: se llama desde Update() que ya tiene su propio frame; anidar frames es valido.
+        JNILocalFrameGuard frameGuard(env);
 
         // Cachear clases y fieldIDs (static refs OK: se usa en el hilo Java de render).
         static jclass s_charStatClass = nullptr;
@@ -1846,6 +1916,9 @@ namespace ESPRadar {
         if (!bVehicleAlwaysRun && !s_wasOn)
             return;
 
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
         static jclass s_isoPlayerClass = nullptr;
         static jmethodID s_getInstanceMethod = nullptr;
         static jmethodID s_getVehicleMethod = nullptr;
@@ -1989,6 +2062,9 @@ namespace ESPRadar {
         static bool s_wasOn = false;
         if (!bUnlimitedAmmo && !s_wasOn)
             return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
 
         static jclass s_isoPlayerClass = nullptr;
         static jmethodID s_getInstanceMethod = nullptr;
@@ -2220,6 +2296,9 @@ namespace ESPRadar {
 
         if (!bPlayerGlow && !s_wasOn)
             return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
 
         // Cache de refs globales (una sola vez).
         static jclass s_isoPlayerClass = nullptr;

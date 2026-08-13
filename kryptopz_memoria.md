@@ -565,7 +565,7 @@ Requiere **motor instalado** (condición 0 ok). Motor removido → `getEngineSta
 
 ## 22. Glow de Jugadores (v0.3.11)
 
-Checkbox **"Glow Jugadores"** en la sección **Visuals & Radar** → `ESPRadar::bPlayerGlow` (default `false`) + slider **"Glow Alpha"** (`ESPRadar::fPlayerGlowAlpha`, 0.05–1.0, default `1.0`). Hace resaltar con un outline azulado a los demás jugadores a distancia (visible a través de paredes, el juego dibuja el outline en `renderlast`).
+Checkbox **"Glow Jugadores"** en la sección **Visuals & Radar** → `ESPRadar::bPlayerGlow` (default `false`) + slider **"Glow Alpha"** (`ESPRadar::fPlayerGlowAlpha`, 0.05–1.0, default `0.55`). Hace resaltar con un outline azulado a los demás jugadores a distancia (visible a través de paredes, el juego dibuja el outline en `renderlast`).
 
 ### Cómo funciona (hook en el hilo Java de render)
 - `ApplyRemotePlayerGlow(JNIEnv*)` en `esp_radar.cpp`, llamada **cada frame** desde `hkWglSwapBuffers` (patrón `ApplyVision360`/`ApplyMaxZoom`, hilo principal Java de LWJGL).
@@ -587,3 +587,28 @@ Checkbox **"Glow Jugadores"** en la sección **Visuals & Radar** → `ESPRadar::
 - `version.hpp`: v0.3.11.
 
 > 📌 Detalle técnico completo en el vault → [[Glow_Jugadores_Kryptopz]]
+
+---
+
+## 23. Fix de Congelaciones Progresivas — Fugas JNI y GC (v0.3.12)
+
+Con **todos los toggles activados** el juego se degradaba en ~5-10 min (congeladas cada ~20s hasta cerrarse). Causas y fixes:
+
+### Fuga de 3 `jclass` en el escaneo de ítems
+En `esp_radar.cpp` (bloque de ítems, 1×/s) se creaban `pzArrayListClass`, `isoObjectClass`, `itemContainerClass` pero el bloque de limpieza solo liberaba 5 de 8 clases. **Fix**: 3 `DeleteLocalRef` faltantes.
+
+### Guard RAII `JNILocalFrameGuard` (blindaje global)
+Nueva clase RAII en `esp_radar.cpp` que envuelve `PushLocalFrame`/`PopLocalFrame` vía `env->functions->` (el `jni.h` local no expone los wrappers). Instanciada en `Update()` (capacidad 256) y en los 7 `Apply*` (`Vision360`, `AlwaysHit`, `MaxZoom`, `ZombiesDontAttack`, `NoBadMoodles`, `VehicleAlwaysRun`, `UnlimitedAmmo`, `RemotePlayerGlow`). **Ningún local ref sobrevive a la función** (ni con early-returns). El fallback `AttachCurrentThread` sin `DetachCurrentThread` en `hook_opengl.cpp` ya no puede acumular refs.
+
+### `ApplyMaxZoom` cachea el `jfloatArray` como global ref
+`static jfloatArray s_customArr` (funcion-level). Se crea con `NewGlobalRef` solo cuando cambia el slider; cada frame se re-aplica `SetObjectField` con el cacheado. `DeleteGlobalRef` en transición OFF. Elimina la alocación `NewFloatArray` por frame.
+
+### `SetCheatDirect` cross-thread arreglado
+`pJNI` era global y estaba adjuntado en el **hilo de inyección** (que termina tras `OnProcessAttach`) → UB desde el hilo de render con God Mode/Health ON. **Fix**: `JavaCheck()`/`AttachJVM()` refrescan `pJNI` al env del hilo actual en cada llamada (`GetEnv`, fallback `AttachCurrentThread`). Eliminado `bool reloaded`.
+
+### Verificación
+- Compilado Release x64: 0 errores (DLL + Injector).
+- Snapshot archivado: `Client/Build/Release/archive/KryptopzRelease_v0.3.12_20260813_162553.dll`.
+- Test manual pendiente: activar toggles de a uno y confirmar que el freeze no reaparece.
+
+> 📌 Detalle técnico completo en el vault → [[Fugas_JNI_y_GC_Kryptopz]]
