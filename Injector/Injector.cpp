@@ -120,37 +120,51 @@ int main(int argc, char* argv[]) {
     const std::string hwid = KryptopzLicense::GetHWID();
     KryptopzLicense::WriteHwidFile(hwid);
 
+    // Copiar el HWID al portapapeles SIEMPRE al arrancar: asi el comprador solo
+    // tiene que ir a Discord y pulsar Ctrl+V sin pasar por el menu.
+    // Auto-copy the HWID on startup: the buyer only has to Ctrl+V in Discord.
+    const bool hwidCopied = KryptopzLicense::CopyToClipboard(hwid);
+    std::wcout << L"[Kryptopz] HWID: " << ToWide(hwid) << L"\n";
+    if (hwidCopied) {
+        std::wcout << L"[+] HWID copiado al portapapeles. Pega con Ctrl+V en Discord. / HWID copied. Paste with Ctrl+V in Discord.\n";
+    } else {
+        std::wcout << L"[-] No se pudo copiar el HWID automaticamente. Usa la opcion [1] del menu de activacion. / Could not auto-copy. Use option [1] in the activation menu.\n";
+    }
+
     // Si ya hay una licencia valida instalada, inyectar directo (sin menus).
+    // If a valid license is already installed, inject directly (no menus).
     if (!IsLicenseValid()) {
         std::wcout << L"===============================================\n";
-        std::wcout << L"[Kryptopz] No hay licencia valida instalada.\n";
+        std::wcout << L"[Kryptopz] No hay licencia valida instalada. / No valid license installed.\n";
         std::wcout << L"[Kryptopz] HWID: " << ToWide(hwid) << L"\n";
 
         bool activated = false;
         while (!activated) {
-            std::wcout << L"\n--- Menu de activacion ---\n";
-            std::wcout << L"[1] Copiar HWID al portapapeles\n";
-            std::wcout << L"[2] Pegar licencia desde el portapapeles\n";
-            std::wcout << L"[3] Cargar archivo license.lic (arrastra el archivo a esta ventana, escribe la ruta, o Enter para buscar)\n";
-            std::wcout << L"[4] Salir\n";
-            std::wcout << L"Seleccion: ";
+            std::wcout << L"\n--- Menu de activacion / Activation menu ---\n";
+            std::wcout << L"[1] Copiar HWID al portapapeles / Copy HWID to clipboard\n";
+            std::wcout << L"[2] Pegar licencia desde el portapapeles / Paste license from clipboard\n";
+            std::wcout << L"[3] Cargar archivo license.lic (arrastra el archivo, escribe la ruta, o Enter para buscar) / Load license.lic (drag the file, type the path, or Enter to search)\n";
+            std::wcout << L"[4] Salir / Exit\n";
+            std::wcout << L"Seleccion / Select: ";
 
             std::string choice;
             if (!std::getline(std::cin, choice))
                 return 0;
 
             if (choice == "1") {
-                KryptopzLicense::CopyToClipboard(hwid);
-                std::wcout << L"[+] HWID copiado al portapapeles. Envialo con Ctrl+V.\n";
+                if (KryptopzLicense::CopyToClipboard(hwid))
+                    std::wcout << L"[+] HWID copiado al portapapeles. Envialo con Ctrl+V. / HWID copied. Send with Ctrl+V.\n";
+                else
+                    std::wcout << L"[-] No se pudo copiar el HWID (portapapeles ocupado). Intenta de nuevo. / Could not copy HWID (clipboard busy). Try again.\n";
             } else if (choice == "2") {
                 if (ActivateFromClipboard()) {
-                    std::wcout << L"[+] Licencia instalada y valida.\n";
+                    std::wcout << L"[+] Licencia instalada y valida. / License installed and valid.\n";
                     activated = true;
                 } else {
-                    std::wcout << L"[-] El portapapeles no contiene una licencia valida para esta maquina.\n";
+                    std::wcout << L"[-] El portapapeles no contiene una licencia valida para esta maquina. / Clipboard does not contain a valid license for this machine.\n";
                 }
             } else if (choice == "3") {
-                std::wcout << L"[3] Ruta del archivo (Enter para buscar automaticamente): ";
+                std::wcout << L"[3] Ruta del archivo (Enter para buscar automaticamente) / File path (Enter to auto-search): ";
                 std::string input;
                 if (!std::getline(std::cin, input))
                     return 0;
@@ -161,15 +175,15 @@ int main(int argc, char* argv[]) {
                 else
                     ok = ActivateFromPath(input);
                 if (ok) {
-                    std::wcout << L"[+] Licencia instalada y valida.\n";
+                    std::wcout << L"[+] Licencia instalada y valida. / License installed and valid.\n";
                     activated = true;
                 } else {
-                    std::wcout << L"[-] No se pudo instalar la licencia desde esa ubicacion.\n";
+                    std::wcout << L"[-] No se pudo instalar la licencia desde esa ubicacion. / Could not install license from that location.\n";
                 }
             } else if (choice == "4") {
                 return 0;
             } else {
-                std::wcout << L"[-] Opcion invalida.\n";
+                std::wcout << L"[-] Opcion invalida. / Invalid option.\n";
             }
         }
     }

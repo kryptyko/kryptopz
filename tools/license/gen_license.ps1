@@ -42,6 +42,11 @@ if ($Hwid -notmatch '^[0-9A-Fa-f]{64}$') {
     throw "HWID invalido: debe ser 64 caracteres hex (SHA-256)."
 }
 
+# Normalizar a minusculas: GetHWID() de la DLL produce hex minuscula y la
+# comparacion en C++ es case-insensitive, pero firmar en minusculas evita
+# cualquier desajuste visual al copiar/pegar.
+$Hwid = $Hwid.ToLowerInvariant()
+
 $rsa = [System.Security.Cryptography.RSA]::Create()
 $rsa.FromXmlString([System.IO.File]::ReadAllText($privateXmlPath))
 
