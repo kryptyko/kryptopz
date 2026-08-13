@@ -645,3 +645,57 @@ Para validar el fix v0.3.12 **en vivo**, el HUD de debug (`Ctrl+Shift+F9` → ch
 - `version.hpp` — v0.3.13.
 
 > 📌 Bitácora completa y protocolo de pruebas por toggle → [[Pruebas_Freezes_JNI_Kryptopz]]
+
+---
+
+## 25. Cierre de Fuga de Heap JVM + Aumento de Memoria (v0.3.13+)
+
+### Contexto
+Tras el fix v0.3.12, en estado **reposo (todos los toggles OFF)** el `jvmHeapUsed` subía de forma continua hasta **3070/3070** (usado == total == 0 libres) y el juego se cerraba. El tope por defecto del juego era **`-Xmx3072m`**.
+
+### Diagnóstico: era churn de basura, no retención
+Al subir el tope a **10 GB**, el `jvmHeapUsed` sube hasta ~5 GB y luego el GC **resetea a ~2 GB**. Conclusión: los objetos **sí se recolectan** (GC reciclando basura normal del juego/WorldMap), no hay retención progresiva. Con 3072m la JVM no tenía margen para correr el GC sin OOM → se veía como fuga. **Fuga dada por cerrada.**
+
+### Regla de lectura (piso vs pico)
+- **Pico** (uso máximo antes de un GC) → irrelevante, es carga normal.
+- **Piso** (mínimo del heap usado tras cada GC) → si se mantiene estable (2.0 → 2.1 → 2.0…) = sin retención. Si sube en escalera continua = retención residual real.
+
+### Mecanismo para aumentar el heap (no es via Steam)
+- No se puede subir desde **Set Launch Options** de Steam (esos args van al `.bat`/launcher, no a `javaw`).
+- El tope se define en **`ProjectZomboid64.json`** (junto al exe del juego): `F:\SteamLibrary\steamapps\common\ProjectZomboid\ProjectZomboid64.json` → `vmArgs` → `-Xmx…`.
+- ⚠️ **Steam validate/update resetea el `.json`** → hay que reeditarlo tras verificar archivos o actualización.
+- El juego debe estar **cerrado** para editar el archivo (se lee al arrancar).
+
+### Configuración actual (`ProjectZomboid64.json`)
+```json
+{
+	"mainClass": "zombie/gameStates/MainScreenState",
+	"classpath": [".", "projectzomboid.jar"],
+	"vmArgs": [
+		"-Djava.awt.headless=true",
+		"--enable-native-access=ALL-UNNAMED",
+		"--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+		"-Xms10g",
+		"-Xmx10g",
+		"-XX:+UseZGC",
+		"-XX:+AlwaysPreTouch",
+		"-XX:ZUncommitDelay=300",
+		"-Dzomboid.steam=1",
+		"-Dzomboid.znetlog=1",
+		"-Djava.library.path=win64/;.",
+		"-XX:-CreateCoredumpOnCrash",
+		"-XX:-OmitStackTraceInFastThrow"
+	],
+	"windows": {
+		"6.1": { "vmArgs": ["-XX:+UseG1GC"] },
+		"10.0.17134": { "vmArgs": ["-XX:+UseZGC"] }
+	}
+}
+```
+- `-Xms10g -Xmx10g`: heap inicial y máximo a 10 GB.
+- `-XX:+AlwaysPreTouch`: toca toda la memoria al arrancar (preasignación, evita page-faults tardíos; usa la RAM de inmediato).
+- `-XX:ZUncommitDelay=300`: con ZGC, la JVM puede devolver al SO la memoria no usada tras 5 min (300s) de no usarse → evita subir el "piso" nativo del proceso.
+- **Nota**: el `-Xms10g` hace que el proceso reserve 10 GB al arrancar (el HUD `jvmHeapTotal` mostrrá ~10 GB desde el inicio). Con `AlwaysPreTouch` esos 10 GB se comprometen físicamente de inmediato.
+- Verificación: en el HUD debug (`Ctrl+Shift+F9` → JNI Debug), `[Mem/Refs]` muestra `jvmHeapTotal` ≈ 10240 MB y `jvmHeapUsed` oscilando (p.ej. 5→2 GB).
+
+> 📌 Detalle técnico completo en el vault → [[Fugas_JNI_y_GC_Kryptopz]] y [[Pruebas_Freezes_JNI_Kryptopz]]
