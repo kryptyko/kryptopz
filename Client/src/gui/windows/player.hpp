@@ -21,11 +21,11 @@ inline void RenderPlayer( ) {
 
     // static int combobox, sliderscalar = 0, sliderTemperature = 15;
     // const char* combobox_items[5] = { "Admin", "Moderator", "Overseer", "GM", "Observer" };
-    const char* perkFieldList[] = {
+    /*const char* perkFieldList[] = {
         "Fitness", "Strength", "Sprinting", "Lightfoot", "Nimble", "Sneak", "Axe", "Blunt",
         "SmallBlunt", "LongBlade", "SmallBlade", "Spear", "Maintenance", "Woodwork", "Cooking",
         "Farming", "Doctor", "Electricity", "MetalWelding", "Mechanics", "Tailoring", "Aiming",
-        "Reloading", "Fishing", "Trapping", "PlantScavenging"};
+        "Reloading", "Fishing", "Trapping", "PlantScavenging"};*/
 
     draw->AddText(Fonts::medium, 15.0f, ImVec2(pos.x + 25, pos.y + 65), ImColor(1.0f, 1.0f, 1.0f, 0.8f), "Player Settings");
 
@@ -70,17 +70,11 @@ inline void RenderPlayer( ) {
             if (ImGui::Checkbox("Always Headshot", &ESPRadar::bAlwaysHeadshot)) {
                 // Now handled in esp_radar.cpp Update loop
             }
-            if (ImGui::Checkbox("Vision 360", &ESPRadar::bVision360)) {
-                // Now handled in hook_opengl.cpp (ApplyVision360)
-            }
             if (ImGui::Checkbox("Always Hit", &ESPRadar::bAlwaysHit)) {
                 // Now handled in hook_opengl.cpp (ApplyAlwaysHit)
             }
             if (ImGui::Checkbox("Zombies Ignore", &ESPRadar::bZombiesDontAttack)) {
                 // Now handled in hook_opengl.cpp (ApplyZombiesDontAttack)
-            }
-            if (ImGui::Checkbox("Max Zoom", &ESPRadar::bMaxZoom)) {
-                // Now handled in hook_opengl.cpp (ApplyMaxZoom)
             }
             if (ImGui::Checkbox("Motor Siempre On", &ESPRadar::bVehicleAlwaysRun)) {
                 // Now handled in hook_opengl.cpp (ApplyVehicleAlwaysRun)
@@ -88,8 +82,6 @@ inline void RenderPlayer( ) {
             if (ImGui::Checkbox("Unlimited Ammo", &ESPRadar::bUnlimitedAmmo)) {
                 // Now handled in hook_opengl.cpp (ApplyUnlimitedAmmo)
             }
-            if (ESPRadar::bMaxZoom)
-                ImGui::SliderFloat("Max Zoom Limit", &ESPRadar::fMaxZoomLimit, 2.5f, 4.0f, "%.2fx");
             if (ESPRadar::bAlwaysHeadshot)
                 ImGui::SliderFloat("Headshot Chance", &ESPRadar::fAlwaysHeadshotChance, 0.0f, 100.0f, "%.0f%%");
             if (ImGui::Checkbox("Night Vision", &checkbox[5])) {
@@ -158,6 +150,7 @@ inline void RenderPlayer( ) {
     }
     ImGui::EndChild( );
 
+#if 0 // Other Settings (oculto, no se usa por ahora)
     draw->AddText(Fonts::medium, 15.0f, ImVec2(pos.x + 285, pos.y + 65), ImColor(1.0f, 1.0f, 1.0f, 0.8f), "Other Settings");
     ImGui::SetCursorPos({285, 92});
     ImGui::BeginGroup( );
@@ -246,4 +239,5 @@ inline void RenderPlayer( ) {
         }*/
     }
     ImGui::EndGroup( );
+#endif
 }
