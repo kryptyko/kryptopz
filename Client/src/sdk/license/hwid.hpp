@@ -10,7 +10,9 @@ namespace KryptopzLicense {
     void WriteHwidFile(const std::string& hwid);
 
     // Copia un texto (p.ej. el HWID) al portapapeles de Windows (CF_UNICODETEXT).
-    void CopyToClipboard(const std::string& text);
+    // Reintenta si el portapapeles esta ocupado y verifica con read-back.
+    // Devuelve true si el texto quedó correctamente en el portapapeles.
+    bool CopyToClipboard(const std::string& text);
 
     // Lee el texto actual del portapapeles como UTF-8 (vacio si no hay texto).
     std::string GetClipboardText();

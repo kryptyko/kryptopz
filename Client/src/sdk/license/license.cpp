@@ -7,6 +7,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <cctype>
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <sstream>
@@ -244,9 +246,16 @@ namespace KryptopzLicense {
         result.hwid = licHwid;
         result.expiryEpoch = expiryEpoch;
 
-        // HWID de la maquina actual
+        // HWID de la maquina actual (comparacion case-insensitive por si el
+        // vendedor firmo un HWID con mayusculas).
         const std::string currentHwid = GetHWID();
-        if (licHwid != currentHwid) {
+        std::string licHwidLower = licHwid;
+        std::string curHwidLower = currentHwid;
+        std::transform(licHwidLower.begin( ), licHwidLower.end( ), licHwidLower.begin( ),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(curHwidLower.begin( ), curHwidLower.end( ), curHwidLower.begin( ),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (licHwidLower != curHwidLower) {
             result.status = LicenseStatus::WRONG_HWID;
             return result;
         }

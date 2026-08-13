@@ -2,7 +2,6 @@
 
 #include <Windows.h>
 #include <bcrypt.h>
-#include <iphlpapi.h>
 
 #include <fstream>
 #include <sstream>
@@ -12,7 +11,6 @@
 #include <cstring>
 
 #pragma comment(lib, "bcrypt.lib")
-#pragma comment(lib, "iphlpapi.lib")
 
 namespace KryptopzLicense {
 
@@ -90,30 +88,13 @@ namespace KryptopzLicense {
             oss << vendor << "-" << f[0] << "-" << f[3];
             return oss.str();
         }
-
-        std::string GetMacAddress() {
-            ULONG size = 0;
-            if (GetAdaptersInfo(nullptr, &size) != ERROR_BUFFER_OVERFLOW || size == 0)
-                return "";
-            std::vector<unsigned char> buffer(size);
-            auto* info = reinterpret_cast<PIP_ADAPTER_INFO>(buffer.data());
-            if (GetAdaptersInfo(info, &size) != ERROR_SUCCESS)
-                return "";
-            for (auto* a = info; a != nullptr; a = a->Next) {
-                if (a->AddressLength == 6 && a->Type != MIB_IF_TYPE_LOOPBACK) {
-                    std::ostringstream oss;
-                    oss << std::hex << std::setfill('0');
-                    for (UINT i = 0; i < a->AddressLength; ++i)
-                        oss << std::setw(2) << static_cast<unsigned int>(a->Address[i]);
-                    return oss.str();
-                }
-            }
-            return "";
-        }
     }
 
     std::string GetHWID() {
-        std::string raw = GetMachineGuid() + "|" + GetVolumeSerial() + "|" + GetCpuId() + "|" + GetMacAddress();
+        // Fuentes estables de la maquina. La MAC se dejo fuera porque el orden de
+        // adaptadores de GetAdaptersInfo puede cambiar entre sesiones (WiFi/ETH/VPN),
+        // lo que volvia el HWID inestable y generaba falsos WRONG_HWID.
+        std::string raw = GetMachineGuid() + "|" + GetVolumeSerial() + "|" + GetCpuId();
         auto digest = Sha256(raw.data(), raw.size());
         return HexEncode(digest);
     }
@@ -129,34 +110,48 @@ namespace KryptopzLicense {
             out << hwid;
     }
 
-    void CopyToClipboard(const std::string& text) {
+    bool CopyToClipboard(const std::string& text) {
         if (text.empty())
-            return;
+            return false;
 
         // Convertir a UTF-16 para CF_UNICODETEXT (clasico y universal).
         int wlen = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
         if (wlen <= 0)
-            return;
+            return false;
         std::wstring wtext(wlen, L'\0');
         MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), &wtext[0], wlen);
 
-        if (!OpenClipboard(nullptr))
-            return;
-        EmptyClipboard();
-
         const size_t bytes = (wtext.size() + 1) * sizeof(wchar_t);
-        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (hMem != nullptr) {
-            void* dst = GlobalLock(hMem);
-            if (dst != nullptr) {
-                memcpy(dst, wtext.c_str(), bytes);
-                GlobalUnlock(hMem);
-                SetClipboardData(CF_UNICODETEXT, hMem);
-            } else {
-                GlobalFree(hMem);
+
+        // Reintentos: OpenClipboard puede fallar si otra app (Discord) esta
+        // usando el portapapeles. Tras escribir, se verifica leyendo de vuelta.
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            if (!OpenClipboard(nullptr)) {
+                Sleep(50);
+                continue;
             }
+
+            bool ok = false;
+            EmptyClipboard();
+            HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if (hMem != nullptr) {
+                void* dst = GlobalLock(hMem);
+                if (dst != nullptr) {
+                    memcpy(dst, wtext.c_str(), bytes);
+                    GlobalUnlock(hMem);
+                    ok = SetClipboardData(CF_UNICODETEXT, hMem) != nullptr;
+                }
+                if (!ok)
+                    GlobalFree(hMem);
+            }
+            CloseClipboard();
+
+            if (ok && GetClipboardText() == text)
+                return true;
+
+            Sleep(50);
         }
-        CloseClipboard();
+        return false;
     }
 
     std::string GetClipboardText() {
