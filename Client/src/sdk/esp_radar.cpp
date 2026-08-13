@@ -1979,6 +1979,236 @@ namespace ESPRadar {
         s_wasOn = bVehicleAlwaysRun;
     }
 
+    // Unlimited Ammo (SP + MP): mantiene el arma de fuego en mano al maximo de
+    // municion. En MP ademas envia un SyncItemFieldsPacket forjado al servidor
+    // para mantener su copia autoritativa por encima de 0 -> isAmmoExceeded
+    // nunca se dispara y onShoot descuenta de un valor ya restaurado.
+    // El sync solo ocurre cuando ammo < max (minimo trafico de red).
+    void ApplyUnlimitedAmmo(JNIEnv* env)
+    {
+        static bool s_wasOn = false;
+        if (!bUnlimitedAmmo && !s_wasOn)
+            return;
+
+        static jclass s_isoPlayerClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jmethodID s_getPrimaryHandItemMethod = nullptr;
+        static jmethodID s_isRangedMethod = nullptr;
+        static jmethodID s_getCurrentAmmoCountMethod = nullptr;
+        static jmethodID s_getMaxAmmoMethod = nullptr;
+        static jmethodID s_setCurrentAmmoCountMethod = nullptr;
+        static jclass s_gameClientClass = nullptr;
+        static jfieldID s_clientField = nullptr;
+        static jfieldID s_connectionField = nullptr;
+        static jclass s_syncItemFieldsClass = nullptr;
+        static jmethodID s_setDataMethod = nullptr;
+        static jmethodID s_sendToServerMethod = nullptr;
+        static jmethodID s_ctor = nullptr;
+        static jobject s_syncItemFieldsEnumObj = nullptr;
+        static jclass s_objClass = nullptr;
+
+        if (s_isoPlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getInstanceMethod == nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_getPrimaryHandItemMethod == nullptr) {
+            jclass charClass = FindClassSafe(env, "zombie/characters/IsoGameCharacter");
+            if (charClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_getPrimaryHandItemMethod = env->GetMethodID(charClass, "getPrimaryHandItem", "()Lzombie/inventory/InventoryItem;");
+            env->DeleteLocalRef(charClass);
+            if (env->ExceptionCheck( ) || s_getPrimaryHandItemMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject playerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck( ) || playerObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        jobject weaponObj = env->CallObjectMethod(playerObj, s_getPrimaryHandItemMethod);
+        if (env->ExceptionCheck( ) || weaponObj == nullptr) {
+            env->ExceptionClear( );
+            env->DeleteLocalRef(playerObj);
+            s_wasOn = false;
+            return;
+        }
+
+        // isRanged se reintenta cada frame si no se resolvio (el arma primaria
+        // puede no ser un arma de fuego en el momento del primer intento).
+        if (s_isRangedMethod == nullptr) {
+            jclass weaponClass = env->GetObjectClass(weaponObj);
+            if (weaponClass != nullptr) {
+                s_isRangedMethod = env->GetMethodID(weaponClass, "isRanged", "()Z");
+                env->ExceptionClear( );
+                env->DeleteLocalRef(weaponClass);
+            }
+        }
+
+        jboolean isRanged = s_isRangedMethod != nullptr ? env->CallBooleanMethod(weaponObj, s_isRangedMethod) : (jboolean)0;
+        if (env->ExceptionCheck( )) env->ExceptionClear( );
+
+        if (isRanged) {
+            jclass weaponClass = env->GetObjectClass(weaponObj);
+            if (weaponClass != nullptr) {
+                if (s_getCurrentAmmoCountMethod == nullptr) {
+                    s_getCurrentAmmoCountMethod = env->GetMethodID(weaponClass, "getCurrentAmmoCount", "()I");
+                    env->ExceptionClear( );
+                }
+                if (s_getMaxAmmoMethod == nullptr) {
+                    s_getMaxAmmoMethod = env->GetMethodID(weaponClass, "getMaxAmmo", "()I");
+                    env->ExceptionClear( );
+                }
+                if (s_setCurrentAmmoCountMethod == nullptr) {
+                    s_setCurrentAmmoCountMethod = env->GetMethodID(weaponClass, "setCurrentAmmoCount", "(I)V");
+                    env->ExceptionClear( );
+                }
+                env->DeleteLocalRef(weaponClass);
+            }
+
+            if (s_getCurrentAmmoCountMethod != nullptr && s_getMaxAmmoMethod != nullptr
+                && s_setCurrentAmmoCountMethod != nullptr) {
+                jint cur = env->CallIntMethod(weaponObj, s_getCurrentAmmoCountMethod);
+                env->ExceptionClear( );
+                jint max = env->CallIntMethod(weaponObj, s_getMaxAmmoMethod);
+                env->ExceptionClear( );
+
+                if (cur < max) {
+                    // 1. Refill local.
+                    env->CallVoidMethod(weaponObj, s_setCurrentAmmoCountMethod, max);
+                    env->ExceptionClear( );
+
+                    // 2. Sync forjado al servidor (solo MP): SyncItemFieldsPacket con
+                    // (player, weapon) -> processServer aplica el ammo sin validacion.
+                    if (s_gameClientClass == nullptr) {
+                        jclass localClass = FindClassSafe(env, "zombie/network/GameClient");
+                        if (localClass != nullptr) {
+                            s_gameClientClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                            env->DeleteLocalRef(localClass);
+                        }
+                    }
+                    if (s_gameClientClass != nullptr && s_clientField == nullptr) {
+                        s_clientField = env->GetStaticFieldID(s_gameClientClass, "client", "Z");
+                        env->ExceptionClear( );
+                    }
+                    if (s_gameClientClass != nullptr && s_connectionField == nullptr) {
+                        s_connectionField = env->GetStaticFieldID(s_gameClientClass, "connection", "Lzombie/core/raknet/UdpConnection;");
+                        env->ExceptionClear( );
+                    }
+
+                    jboolean isMP = s_clientField != nullptr
+                        ? env->functions->GetStaticBooleanField(env, s_gameClientClass, s_clientField) : (jboolean)0;
+
+                    if (isMP && s_connectionField != nullptr) {
+                        jobject connObj = env->GetStaticObjectField(s_gameClientClass, s_connectionField);
+                        env->ExceptionClear( );
+
+                        if (connObj != nullptr) {
+                            if (s_syncItemFieldsClass == nullptr) {
+                                jclass localClass = FindClassSafe(env, "zombie/network/packets/SyncItemFieldsPacket");
+                                if (localClass != nullptr) {
+                                    s_syncItemFieldsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                                    env->DeleteLocalRef(localClass);
+                                }
+                            }
+                            if (s_syncItemFieldsClass != nullptr && s_setDataMethod == nullptr) {
+                                s_setDataMethod = env->GetMethodID(s_syncItemFieldsClass, "setData", "([Ljava/lang/Object;)V");
+                                env->ExceptionClear( );
+                            }
+                            if (s_syncItemFieldsClass != nullptr && s_sendToServerMethod == nullptr) {
+                                s_sendToServerMethod = env->GetMethodID(s_syncItemFieldsClass, "sendToServer", "(Lzombie/network/PacketTypes$PacketType;)V");
+                                env->ExceptionClear( );
+                            }
+                            if (s_syncItemFieldsClass != nullptr && s_ctor == nullptr) {
+                                s_ctor = env->GetMethodID(s_syncItemFieldsClass, "<init>", "()V");
+                                env->ExceptionClear( );
+                            }
+                            if (s_syncItemFieldsEnumObj == nullptr) {
+                                jclass packetTypesClass = FindClassSafe(env, "zombie/network/PacketTypes$PacketType");
+                                if (packetTypesClass != nullptr) {
+                                    jfieldID enumField = env->GetStaticFieldID(packetTypesClass, "SyncItemFields", "Lzombie/network/PacketTypes$PacketType;");
+                                    env->ExceptionClear( );
+                                    if (enumField != nullptr) {
+                                        jobject enumObj = env->GetStaticObjectField(packetTypesClass, enumField);
+                                        env->ExceptionClear( );
+                                        if (enumObj != nullptr) {
+                                            s_syncItemFieldsEnumObj = env->NewGlobalRef(enumObj);
+                                            env->DeleteLocalRef(enumObj);
+                                        }
+                                    }
+                                    env->DeleteLocalRef(packetTypesClass);
+                                } else {
+                                    env->ExceptionClear( );
+                                }
+                            }
+                            if (s_objClass == nullptr) {
+                                jclass localClass = FindClassSafe(env, "java/lang/Object");
+                                if (localClass != nullptr) {
+                                    s_objClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                                    env->DeleteLocalRef(localClass);
+                                }
+                            }
+
+                            if (s_syncItemFieldsClass != nullptr && s_setDataMethod != nullptr
+                                && s_sendToServerMethod != nullptr && s_ctor != nullptr
+                                && s_syncItemFieldsEnumObj != nullptr && s_objClass != nullptr) {
+                                // Construir el Object[] { player, weapon } para setData(...).
+                                jobjectArray args = env->functions->NewObjectArray(env, 2, s_objClass, nullptr);
+                                env->ExceptionClear( );
+                                if (args != nullptr) {
+                                    env->functions->SetObjectArrayElement(env, args, 0, playerObj);
+                                    env->functions->SetObjectArrayElement(env, args, 1, weaponObj);
+                                    env->ExceptionClear( );
+
+                                    jobject pktObj = env->functions->NewObjectA(env, s_syncItemFieldsClass, s_ctor, nullptr);
+                                    env->ExceptionClear( );
+                                    if (pktObj != nullptr) {
+                                        env->CallVoidMethod(pktObj, s_setDataMethod, args);
+                                        env->ExceptionClear( );
+                                        env->CallVoidMethod(pktObj, s_sendToServerMethod, s_syncItemFieldsEnumObj);
+                                        env->ExceptionClear( );
+                                        env->DeleteLocalRef(pktObj);
+                                    }
+                                    env->DeleteLocalRef(args);
+                                }
+                            }
+                            env->DeleteLocalRef(connObj);
+                        }
+                    }
+                }
+            }
+        }
+
+        env->DeleteLocalRef(weaponObj);
+        env->DeleteLocalRef(playerObj);
+
+        s_wasOn = bUnlimitedAmmo;
+    }
+
     void RenderRadar( ) {
         if (!bEnableRadar)
             return;

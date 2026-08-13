@@ -49,12 +49,14 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
             ESPRadar::ApplyMaxZoom(env);
             ESPRadar::ApplyZombiesDontAttack(env);
             ESPRadar::ApplyVehicleAlwaysRun(env);
+            ESPRadar::ApplyUnlimitedAmmo(env);
         } else if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
             ESPRadar::ApplyVision360(env);
             ESPRadar::ApplyAlwaysHit(env);
             ESPRadar::ApplyMaxZoom(env);
             ESPRadar::ApplyZombiesDontAttack(env);
             ESPRadar::ApplyVehicleAlwaysRun(env);
+            ESPRadar::ApplyUnlimitedAmmo(env);
         }
     }
 

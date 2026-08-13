@@ -127,6 +127,7 @@ namespace ESPRadar {
     inline float fMaxZoomLimit = 3.0f;
     inline bool bZombiesDontAttack = false;
     inline bool bVehicleAlwaysRun = false;
+    inline bool bUnlimitedAmmo = false;
 
     // No Bad Moodles (opcion C): un toggle individual por stat que alimenta los
     // moodles malos. Se fuerzan a 0 (minimo) en el hilo de Update() para que el
@@ -219,4 +220,5 @@ namespace ESPRadar {
     void ApplyZombiesDontAttack(JNIEnv* env);
     void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
     void ApplyVehicleAlwaysRun(JNIEnv* env);
+    void ApplyUnlimitedAmmo(JNIEnv* env);
 } // namespace ESPRadar

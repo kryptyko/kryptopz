@@ -85,6 +85,9 @@ inline void RenderPlayer( ) {
             if (ImGui::Checkbox("Motor Siempre On", &ESPRadar::bVehicleAlwaysRun)) {
                 // Now handled in hook_opengl.cpp (ApplyVehicleAlwaysRun)
             }
+            if (ImGui::Checkbox("Unlimited Ammo", &ESPRadar::bUnlimitedAmmo)) {
+                // Now handled in hook_opengl.cpp (ApplyUnlimitedAmmo)
+            }
             if (ESPRadar::bMaxZoom)
                 ImGui::SliderFloat("Max Zoom Limit", &ESPRadar::fMaxZoomLimit, 2.5f, 4.0f, "%.2fx");
             if (ESPRadar::bAlwaysHeadshot)
