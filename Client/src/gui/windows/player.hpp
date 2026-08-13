@@ -111,31 +111,6 @@ inline void RenderPlayer( ) {
             ImGui::Checkbox("No Pain", &ESPRadar::bNoBadMoodlesPain);
             ImGui::Checkbox("No Wet", &ESPRadar::bNoBadMoodlesWet);
             ImGui::Checkbox("No Sick", &ESPRadar::bNoBadMoodlesSick);
-
-            ImGui::Spacing( );
-            ImGui::Separator( );
-            ImGui::Text("Visuals & Radar");
-            if (ESPRadar::g_DevMode) {
-                ImGui::Checkbox("Enable HUD Overlay", &ESPRadar::bEnableHUDOverlay);
-                ImGui::Checkbox("Show Local Coords", &ESPRadar::bShowLocalCoords);
-                ImGui::Checkbox("Show Nearby Players", &ESPRadar::bShowNearbyPlayersList);
-                ImGui::Checkbox("Show Map Players (WorldMap)", &ESPRadar::bShowMapPlayersList);
-                ImGui::Checkbox("Show Nearby Zombies", &ESPRadar::bShowNearbyZombiesList);
-                ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
-            }
-            ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
-            ImGui::Checkbox("Zombie ESP", &ESPRadar::bEnableZombieESP);
-            ImGui::Checkbox("Player ESP", &ESPRadar::bEnablePlayerESP);
-            ImGui::Checkbox("ESP Boxes", &ESPRadar::bESPShowBoxes);
-            ImGui::Checkbox("ESP Distance", &ESPRadar::bESPShowDistance);
-            ImGui::Checkbox("ESP Health", &ESPRadar::bESPShowHealth);
-            ImGui::SliderFloat("Max Dist", &ESPRadar::fESPMaxDistance, 10.0f, 150.0f, "%.0fm");
-            ImGui::SliderFloat("Zombie Max HP", &ESPRadar::fZombieMaxHealth, 1.0f, 10.0f, "%.1f");
-            ImGui::SliderFloat("ESP Calibrate", &ESPRadar::fESPScreenScale, 0.5f, 2.0f, "%.2f");
-            ImGui::SliderFloat("Radar Zoom", &ESPRadar::fRadarScale, 1.0f, 8.0f, "%.1fx");
-            ImGui::SliderFloat("Radar Opacity", &ESPRadar::fRadarOpacity, 0.05f, 1.0f, "%.2f");
-            ImGui::Checkbox("Radar Isometrico", &ESPRadar::bRadarIsometric);
-            ImGui::Checkbox("Brujula en Pantalla", &ESPRadar::bScreenCompass);
         } catch (...) {
             LOG("Error");
         }

@@ -65,9 +65,6 @@ namespace Menu {
         // Render Screen ESP Overlay
         ESPRadar::RenderESP();
 
-        // Render On-Screen Compass (N/E/S/O anchored to the world)
-        ESPRadar::RenderScreenCompass();
-
         // Render 2D Minimap Radar
         ESPRadar::RenderRadar();
 

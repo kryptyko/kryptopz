@@ -113,7 +113,6 @@ namespace KryptopzConfig {
 
         else if (key == "g_DevMode") g_DevMode = bv;
         else if (key == "bRadarIsometric") bRadarIsometric = bv;
-        else if (key == "bScreenCompass") bScreenCompass = bv;
     }
 
     inline void Load() {
@@ -219,7 +218,6 @@ namespace KryptopzConfig {
         file << "fESPScreenScale=" << fESPScreenScale << "\n";
         file << "fZombieMaxHealth=" << fZombieMaxHealth << "\n";
         file << "bRadarIsometric=" << (bRadarIsometric ? "1" : "0") << "\n";
-        file << "bScreenCompass=" << (bScreenCompass ? "1" : "0") << "\n";
 
         file << "\n[HUD]\n";
         file << "bEnableHUDOverlay=" << (bEnableHUDOverlay ? "1" : "0") << "\n";

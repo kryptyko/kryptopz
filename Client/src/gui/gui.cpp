@@ -8,10 +8,11 @@
 #include "windows/about.hpp"
 #include "windows/items.hpp"
 #include "windows/player.hpp"
+#include "windows/render.hpp"
 
 // #include "windows/online.hpp"
 #include "windows/config.hpp"
-#include "windows/debug.hpp"
+// #include "windows/debug.hpp"
 // #include "windows/debug/gamelogs.hpp"
 // #include "windows/debug/terminal.hpp"
 // #include "windows/debug/testing.hpp"
@@ -19,6 +20,7 @@
 namespace GUI {
     enum heads {
         Player,
+        Render,
         Items,
         Online,
         AvailableMods,
@@ -50,6 +52,9 @@ namespace GUI {
             if (elements::tab("Player", head_selected == heads::Player))
                 head_selected = heads::Player;
             ImGui::SameLine( );
+            if (elements::tab("Render", head_selected == heads::Render))
+                head_selected = heads::Render;
+            ImGui::SameLine( );
             if (elements::tab("Items", head_selected == heads::Items))
                 head_selected = heads::Items;
             ImGui::SameLine( );
@@ -68,6 +73,9 @@ namespace GUI {
             switch (head_selected) {
                 case heads::Player:
                     RenderPlayer( );
+                    break;
+                case heads::Render:
+                    RenderRender( );
                     break;
                 case heads::Items:
                     RenderItems( );
@@ -88,9 +96,5 @@ namespace GUI {
             }
         }
         ImGui::End( );
-
-        if (ESPRadar::g_DevMode) {
-            RenderDebugWindow( );
-        }
     }
 } // namespace GUI

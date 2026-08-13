@@ -194,7 +194,6 @@ namespace ESPRadar {
 
     // Radar orientation & on-screen compass
     inline bool bRadarIsometric = false;
-    inline bool bScreenCompass = false;
 
     inline bool g_DevMode = false;
 
@@ -213,7 +212,6 @@ namespace ESPRadar {
     void RenderESP( );
     void RenderOverlay( );
     void RenderItemsWindow( );
-    void RenderScreenCompass( );
     void ApplyVision360(JNIEnv* env);
     void ApplyAlwaysHit(JNIEnv* env);
     void ApplyMaxZoom(JNIEnv* env);
