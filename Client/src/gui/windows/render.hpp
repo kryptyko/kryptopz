@@ -34,6 +34,7 @@ inline void RenderRender( ) {
             ImGui::Checkbox("Show Local Coords", &ESPRadar::bShowLocalCoords);
             ImGui::Checkbox("Show Nearby Players", &ESPRadar::bShowNearbyPlayersList);
             ImGui::Checkbox("Show Map Players (WorldMap)", &ESPRadar::bShowMapPlayersList);
+            ImGui::Checkbox("Show Map Players ALL (sin faccion)", &ESPRadar::bShowMapPlayersAll);
             ImGui::Checkbox("Show Nearby Zombies", &ESPRadar::bShowNearbyZombiesList);
             ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
         }

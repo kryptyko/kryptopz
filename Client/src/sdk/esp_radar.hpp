@@ -66,6 +66,14 @@ struct JNIDebugStatus {
     bool criticalHitCheatOn = false;
     bool alwaysHitActive = false;
     std::string lastException;
+
+    // Telemetria anti-fuga de refs (v0.3.13): memoria privada del proceso (nativo,
+    // incluye la tabla de local refs del hilo) + heap del JVM. Se muestran en el
+    // HUD de debug para detectar crecimiento progresivo (fuga) en vivo.
+    size_t procPrivateBytes = 0;
+    size_t procPrivateBytesPeak = 0;
+    size_t jvmHeapUsed = 0;
+    size_t jvmHeapTotal = 0;
 };
 
 namespace ESPRadar {
@@ -198,6 +206,7 @@ namespace ESPRadar {
     inline bool bShowNearbyPlayersList = true;
     inline bool bShowNearbyZombiesList = true;
     inline bool bShowMapPlayersList = true;
+    inline bool bShowMapPlayersAll = false;
     inline bool bShowJNIDebug = true;
 
     // Radar orientation & on-screen compass

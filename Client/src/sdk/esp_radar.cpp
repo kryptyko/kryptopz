@@ -11,9 +11,16 @@
 #include <iostream>
 #include <random>
 
+// Telemetria anti-fuga: memoria privada del proceso (tabla de local refs + nativo).
+#include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
+
 namespace ESPRadar {
 
     static std::chrono::steady_clock::time_point g_LastUpdate = std::chrono::steady_clock::now( );
+
+    jclass FindClassSafe(JNIEnv* env, const char* name);
 
     // RAII guard para PushLocalFrame/PopLocalFrame. Garantiza que NINGUN local ref
     // creado despues del push sobreviva a la funcion (ni siquiera con early-returns).
@@ -37,6 +44,62 @@ namespace ESPRadar {
         JNIEnv* m_env;
         bool m_pushed;
     };
+
+    // Telemetria de fuga de refs: lee la memoria privada del proceso (nativo, donde
+    // vive la tabla de local refs del hilo del hook) y el heap del JVM via Runtime.
+    // Con los fixes de v0.3.12 esto debe permanecer plano; un crecimiento lineal
+    // continuo apunta a una fuga residual. Se muestra en el HUD de debug.
+    void SampleMemoryTelemetry(JNIEnv* env) {
+        PROCESS_MEMORY_COUNTERS_EX pmc = { };
+        if (GetProcessMemoryInfo(GetCurrentProcess( ), reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&pmc), sizeof(pmc))) {
+            g_JNIDebug.procPrivateBytes = pmc.PrivateUsage;
+            if (pmc.PrivateUsage > g_JNIDebug.procPrivateBytesPeak)
+                g_JNIDebug.procPrivateBytesPeak = pmc.PrivateUsage;
+        }
+
+        // Heap del JVM via Runtime.getRuntime().totalMemory()/freeMemory() (cache global).
+        static jclass s_runtimeClass = nullptr;
+        static jobject s_runtimeObj = nullptr;
+        static jmethodID s_totalMem = nullptr;
+        static jmethodID s_freeMem = nullptr;
+        if (env != nullptr) {
+            if (s_runtimeClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "java/lang/Runtime");
+                if (localClass != nullptr) {
+                    s_runtimeClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                    env->DeleteLocalRef(localClass);
+                }
+            }
+            if (s_runtimeClass != nullptr && s_runtimeObj == nullptr) {
+                jmethodID getRuntime = env->GetStaticMethodID(s_runtimeClass, "getRuntime", "()Ljava/lang/Runtime;");
+                env->ExceptionClear( );
+                if (getRuntime != nullptr) {
+                    jobject localRt = env->CallStaticObjectMethod(s_runtimeClass, getRuntime);
+                    env->ExceptionClear( );
+                    if (localRt != nullptr) {
+                        s_runtimeObj = env->NewGlobalRef(localRt);
+                        env->DeleteLocalRef(localRt);
+                    }
+                }
+            }
+            if (s_runtimeClass != nullptr && s_totalMem == nullptr) {
+                s_totalMem = env->GetMethodID(s_runtimeClass, "totalMemory", "()J");
+                env->ExceptionClear( );
+            }
+            if (s_runtimeClass != nullptr && s_freeMem == nullptr) {
+                s_freeMem = env->GetMethodID(s_runtimeClass, "freeMemory", "()J");
+                env->ExceptionClear( );
+            }
+            if (s_runtimeObj != nullptr && s_totalMem != nullptr && s_freeMem != nullptr) {
+                jlong total = env->functions->CallLongMethod(env, s_runtimeObj, s_totalMem);
+                env->ExceptionClear( );
+                jlong free = env->functions->CallLongMethod(env, s_runtimeObj, s_freeMem);
+                env->ExceptionClear( );
+                g_JNIDebug.jvmHeapTotal = static_cast<size_t>(total);
+                g_JNIDebug.jvmHeapUsed = static_cast<size_t>(total - free);
+            }
+        }
+    }
 
     jclass FindClassSafe(JNIEnv* env, const char* name) {
         jclass found = env->FindClass(name);
@@ -154,6 +217,9 @@ namespace ESPRadar {
         // Blindaje: todo local ref creado en este tick se libera al salir (incl. early-returns).
         // Capacidad 256: el escaneo de items (1x/s) crea varios refs por cuadricula.
         JNILocalFrameGuard frameGuard(env, 256);
+
+        // Telemetria anti-fuga: memoria privada del proceso + heap JVM (HUD de debug).
+        SampleMemoryTelemetry(env);
 
         auto checkException = [env](const char* context = "") {
             if (env->ExceptionCheck( )) {
@@ -643,7 +709,12 @@ namespace ESPRadar {
                                                     jmethodID pGetZ = env->GetMethodID(isoPlayerClass, "getZ", "()F");
                                                     jmethodID pGetHealth = env->GetMethodID(isoPlayerClass, "getHealth", "()F");
                                                     jmethodID getUsernameMethod = env->GetMethodID(isoPlayerClass, "getUsername", "()Ljava/lang/String;");
+                                                    jmethodID pGetOnlineID = env->GetMethodID(isoPlayerClass, "getOnlineID", "()S");
+                                                    jmethodID pIsInvisible = env->GetMethodID(isoPlayerClass, "isInvisible", "()Z");
+                                                    jmethodID pIsDisguised = env->GetMethodID(isoPlayerClass, "isDisguised", "()Z");
                                                     checkException("GetMethodID IsoPlayer getters");
+
+                                                    std::vector<WorldMapPlayerData> mapPlayers;
 
                                                     for (jsize i = 0; i < pCount; ++i) {
                                                         jobject pObj = env->GetObjectArrayElement(objArray, i);
@@ -707,6 +778,18 @@ namespace ESPRadar {
                                                         float dy = ply - py;
                                                         float dist = std::sqrt(dx * dx + dy * dy);
 
+                                                        if (bShowMapPlayersAll) {
+                                                            WorldMapPlayerData mp;
+                                                            mp.name = playerName;
+                                                            mp.x = plx;
+                                                            mp.y = ply;
+                                                            mp.onlineID = (pGetOnlineID != nullptr) ? (short)env->functions->CallShortMethod(env, pObj, pGetOnlineID) : 0;
+                                                            mp.invisible = (pIsInvisible != nullptr) && env->CallBooleanMethod(pObj, pIsInvisible);
+                                                            mp.disguised = (pIsDisguised != nullptr) && env->CallBooleanMethod(pObj, pIsDisguised);
+                                                            checkException("CallShort/CallBoolean (MapPlayersAll)");
+                                                            mapPlayers.push_back(mp);
+                                                        }
+
                                                         if (dist <= fESPMaxDistance) {
                                                             TargetEntity ent;
                                                             ent.x = plx;
@@ -722,6 +805,11 @@ namespace ESPRadar {
                                                             newEntities.push_back(ent);
                                                         }
                                                         env->DeleteLocalRef(pObj);
+                                                    }
+
+                                                    if (bShowMapPlayersAll) {
+                                                        std::lock_guard<std::mutex> lock(g_DataMutex);
+                                                        g_MapPlayers = std::move(mapPlayers);
                                                     }
                                                     env->DeleteLocalRef(objArray);
                                                 }
@@ -740,6 +828,7 @@ namespace ESPRadar {
                         }
 
                         // Fetch Remote Player Positions from WorldMapRemotePlayers (used by UIWorldMap)
+                        if (!bShowMapPlayersAll) {
                         jclass worldMapRemotePlayersClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayers");
                         if (!checkException("FindClass WorldMapRemotePlayers") && worldMapRemotePlayersClass != nullptr) {
                             jfieldID instanceField = env->GetStaticFieldID(worldMapRemotePlayersClass, "instance", "Lzombie/worldMap/WorldMapRemotePlayers;");
@@ -813,6 +902,7 @@ namespace ESPRadar {
                                 }
                             }
                             env->DeleteLocalRef(worldMapRemotePlayersClass);
+                        }
                         }
 
                         // Fetch World Items from Grid Squares (Throttled to 1 per second)
@@ -2911,7 +3001,7 @@ namespace ESPRadar {
 
             if (bShowMapPlayersList) {
                 ImGui::Spacing( );
-                ImGui::TextColored(ImVec4(0.6f, 0.9f, 0.4f, 1.0f), "Map Players (WorldMapRemotePlayers) (%d):", (int)mapPlayersCopy.size( ));
+                ImGui::TextColored(ImVec4(0.6f, 0.9f, 0.4f, 1.0f), "Map Players (%s) (%d):", bShowMapPlayersAll ? "AllConnected" : "WorldMapRemotePlayers", (int)mapPlayersCopy.size( ));
 
                 if (mapPlayersCopy.empty( )) {
                     ImGui::TextDisabled("  No remote players on map");
@@ -2984,6 +3074,20 @@ namespace ESPRadar {
                     ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Last Ex: %s", g_JNIDebug.lastException.c_str( ));
                 }
                 ImGui::Text("  FPS: %.1f", ImGui::GetIO( ).Framerate);
+
+                // Telemetria anti-fuga: si la memoria privada o el heap crecen de forma
+                // lineal continua, hay una fuga residual de refs/heap (el fix v0.3.12 la
+                // elimina). Se muestra en MB.
+                if (g_JNIDebug.procPrivateBytes > 0 || g_JNIDebug.jvmHeapUsed > 0) {
+                    ImGui::Spacing( );
+                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "[Mem/Refs]");
+                    ImGui::Text("  Proc Private: %.1f MB (peak %.1f MB)",
+                        g_JNIDebug.procPrivateBytes / (1024.0 * 1024.0),
+                        g_JNIDebug.procPrivateBytesPeak / (1024.0 * 1024.0));
+                    ImGui::Text("  JVM Heap: %.1f / %.1f MB (used/total)",
+                        g_JNIDebug.jvmHeapUsed / (1024.0 * 1024.0),
+                        g_JNIDebug.jvmHeapTotal / (1024.0 * 1024.0));
+                }
 
                 ImGui::Spacing( );
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "[Container Items (%d)]", (int)containerItemsCopy.size( ));

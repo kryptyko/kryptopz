@@ -93,6 +93,21 @@ Toggle en el menú **Player** que fuerza `IsoPlayer.setCriticalHit(true/false)` 
 
 Nueva sección **"Map Players (WorldMapRemotePlayers)"** en el HUD que muestra todos los jugadores conocidos por el mapa (fuente: `WorldMapRemotePlayers.instance.getPlayers()`) con sus coordenadas X/Y, sin límite de distancia del radar.
 
+### Fuente alternativa sin filtro de facción (v0.3.14)
+
+Checkbox **"Show Map Players ALL (sin faccion)"** (`ESPRadar::bShowMapPlayersAll`, default `false`, persistido) en `render.hpp` (Visuals & Radar, DevMode).
+
+**Problema**: "Map Players (WorldMap)" solo mostraba la facción propia porque el servidor **nunca envía** posiciones al WorldMap de jugadores fuera de tu facción/safehouse (server option `MapRemotePlayerVisibility`, GameServer.java:3349-3384). No hay bypass cliente para esa fuente.
+
+**Solución**: fuente alternativa **`GameClient.IDToPlayerMap`** — el sync estándar de MP que NO pasa por `mapRemotePlayerVisibility`:
+- `ConnectedPacket.java:205` mete a todo conectado al mapa (sin mirar facción); `PlayerPacket.java:93` actualiza posiciones vía sync normal.
+- Reutiliza el bloque JNI de "Nearby Players" (`IDToPlayerMap.values().toArray()`), pero recoge en `g_MapPlayers` a **todos** los jugadores **sin** el filtro `dist <= fESPMaxDistance`.
+- Getters nuevos: `getOnlineID()S`, `isInvisible()Z`, `isDisguised()Z`; `CallShortMethod` vía `env->functions->`.
+- Con el toggle ON se saltea el bloque `WorldMapRemotePlayers` (para no pisar `g_MapPlayers` con datos censurados); el título del HUD cambia a `Map Players (AllConnected)`.
+- Solo lectura de datos del cliente → cero detección automática.
+
+> 📌 Detalle técnico completo en el vault → [[Debug_Coordenadas_Jugadores_WorldMap]]
+
 ---
 
 ## 7. Cheats Mantenidos en `ESPRadar::Update()` (v0.3.0+)
@@ -612,3 +627,21 @@ Nueva clase RAII en `esp_radar.cpp` que envuelve `PushLocalFrame`/`PopLocalFrame
 - Test manual pendiente: activar toggles de a uno y confirmar que el freeze no reaparece.
 
 > 📌 Detalle técnico completo en el vault → [[Fugas_JNI_y_GC_Kryptopz]]
+
+---
+
+## 24. Telemetría Anti-Fuga en HUD de Debug (v0.3.13)
+
+Para validar el fix v0.3.12 **en vivo**, el HUD de debug (`Ctrl+Shift+F9` → checkbox JNI Debug) ahora muestra la sección **[Mem/Refs]**:
+
+- **Proc Private (MB) + peak**: `GetProcessMemoryInfo` con `PROCESS_MEMORY_COUNTERS_EX.PrivateUsage`. Es la memoria nativa del proceso, donde vive la **tabla de local refs** del hilo del hook → crecimiento lineal continuo = fuga residual de refs.
+- **JVM Heap used/total (MB)**: `Runtime.getRuntime().totalMemory()/freeMemory()` vía JNI con global refs cacheados (`java/lang/Runtime`). Crecimiento sostenido sin cambiar toggles = fuga de heap.
+
+`SampleMemoryTelemetry(JNIEnv*)` se llama desde `Update()` (50ms). Regla de lectura: si Proc Private crece **sin bajar** o el heap sube sostenido con un solo toggle activo → ese toggle fuga (reproducir y documentar). Si oscila/mesetea → fix OK.
+
+### Archivos
+- `esp_radar.hpp` — `JNIDebugStatus` + campos `procPrivateBytes`, `procPrivateBytesPeak`, `jvmHeapUsed`, `jvmHeapTotal`.
+- `esp_radar.cpp` — `SampleMemoryTelemetry()` (forward-decl de `FindClassSafe`, `env->functions->CallLongMethod`) + llamada en `Update()` + sección `[Mem/Refs]` en el HUD.
+- `version.hpp` — v0.3.13.
+
+> 📌 Bitácora completa y protocolo de pruebas por toggle → [[Pruebas_Freezes_JNI_Kryptopz]]
