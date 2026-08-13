@@ -76,6 +76,8 @@ namespace KryptopzConfig {
         else if (key == "bZombiesDontAttack") bZombiesDontAttack = bv;
         else if (key == "bVehicleAlwaysRun") bVehicleAlwaysRun = bv;
         else if (key == "bUnlimitedAmmo") bUnlimitedAmmo = bv;
+        else if (key == "bPlayerGlow") bPlayerGlow = bv;
+        else if (key == "fPlayerGlowAlpha") fPlayerGlowAlpha = std::stof(value);
 
         else if (key == "bNoBadMoodlesPanic") bNoBadMoodlesPanic = bv;
         else if (key == "bNoBadMoodlesStress") bNoBadMoodlesStress = bv;
@@ -190,7 +192,10 @@ namespace KryptopzConfig {
         file << "fMaxZoomLimit=" << fMaxZoomLimit << "\n";
         file << "bZombiesDontAttack=" << (bZombiesDontAttack ? "1" : "0") << "\n";
         file << "bVehicleAlwaysRun=" << (bVehicleAlwaysRun ? "1" : "0") << "\n";
-        file << "bUnlimitedAmmo=" << (bUnlimitedAmmo ? "1" : "0") << "\n";
+         file << "bUnlimitedAmmo=" << (bUnlimitedAmmo ? "1" : "0") << "\n";
+         file << "bPlayerGlow=" << (bPlayerGlow ? "1" : "0") << "\n";
+         file << "fPlayerGlowAlpha=" << fPlayerGlowAlpha << "\n";
+
         file << "bNoBadMoodlesPanic=" << (bNoBadMoodlesPanic ? "1" : "0") << "\n";
         file << "bNoBadMoodlesStress=" << (bNoBadMoodlesStress ? "1" : "0") << "\n";
         file << "bNoBadMoodlesBoredom=" << (bNoBadMoodlesBoredom ? "1" : "0") << "\n";

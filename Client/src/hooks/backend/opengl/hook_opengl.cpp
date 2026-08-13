@@ -41,24 +41,26 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
     // Vision 360: mantener forzado cada frame desde el hilo principal Java (render).
     // ApplyVision360() hace early-exit si esta apagado y nunca estuvo encendido, y
     // restaura el campo real en la transicion OFF.
-    if (!H::bShuttingDown && pJVM != nullptr) {
-        JNIEnv* env = nullptr;
-        if (pJVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
-            ESPRadar::ApplyVision360(env);
-            ESPRadar::ApplyAlwaysHit(env);
-            ESPRadar::ApplyMaxZoom(env);
-            ESPRadar::ApplyZombiesDontAttack(env);
-            ESPRadar::ApplyVehicleAlwaysRun(env);
-            ESPRadar::ApplyUnlimitedAmmo(env);
-        } else if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
-            ESPRadar::ApplyVision360(env);
-            ESPRadar::ApplyAlwaysHit(env);
-            ESPRadar::ApplyMaxZoom(env);
-            ESPRadar::ApplyZombiesDontAttack(env);
-            ESPRadar::ApplyVehicleAlwaysRun(env);
-            ESPRadar::ApplyUnlimitedAmmo(env);
+        if (!H::bShuttingDown && pJVM != nullptr) {
+            JNIEnv* env = nullptr;
+            if (pJVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
+                ESPRadar::ApplyVision360(env);
+                ESPRadar::ApplyAlwaysHit(env);
+                ESPRadar::ApplyMaxZoom(env);
+                ESPRadar::ApplyZombiesDontAttack(env);
+                ESPRadar::ApplyVehicleAlwaysRun(env);
+                ESPRadar::ApplyUnlimitedAmmo(env);
+                ESPRadar::ApplyRemotePlayerGlow(env);
+            } else if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
+                ESPRadar::ApplyVision360(env);
+                ESPRadar::ApplyAlwaysHit(env);
+                ESPRadar::ApplyMaxZoom(env);
+                ESPRadar::ApplyZombiesDontAttack(env);
+                ESPRadar::ApplyVehicleAlwaysRun(env);
+                ESPRadar::ApplyUnlimitedAmmo(env);
+                ESPRadar::ApplyRemotePlayerGlow(env);
+            }
         }
-    }
 
     return oWglSwapBuffers(Hdc);
 }

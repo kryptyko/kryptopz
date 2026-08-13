@@ -2209,6 +2209,172 @@ namespace ESPRadar {
         s_wasOn = bUnlimitedAmmo;
     }
 
+    void ApplyRemotePlayerGlow(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        // Re-aplicar cada frame porque IsoMovingObject.renderlast() limpia el flag
+        // despues de renderizar. La silueta se dibuja en un FBO propio (aim_outline_solid)
+        // con depthMask=false y se compone sobre la escena => visible a traves de paredes.
+        static bool s_wasOn = false;
+
+        if (!bPlayerGlow && !s_wasOn)
+            return;
+
+        // Cache de refs globales (una sola vez).
+        static jclass s_isoPlayerClass = nullptr;
+        static jclass s_isoObjectClass = nullptr;
+        static jclass s_gameClientClass = nullptr;
+        static jclass s_hashMapClass = nullptr;
+        static jclass s_collectionClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jfieldID s_playerMapField = nullptr;
+        static jmethodID s_valuesMethod = nullptr;
+        static jmethodID s_toArrayMethod = nullptr;
+        static jmethodID s_setOutlineHighlightMethod = nullptr;
+        static jmethodID s_setOutlineHighlightColMethod = nullptr;
+
+        if (!bPlayerGlow && s_wasOn) {
+            // Transicion OFF: limpiar manualmente (el juego tambien lo hace en renderlast).
+            if (s_gameClientClass != nullptr && s_playerMapField != nullptr
+                && s_valuesMethod != nullptr && s_toArrayMethod != nullptr
+                && s_isoObjectClass != nullptr
+                && (s_setOutlineHighlightMethod = env->GetMethodID(s_isoObjectClass, "setOutlineHighlight", "(Z)V")) != nullptr) {
+                jobject mapObj = env->GetStaticObjectField(s_gameClientClass, s_playerMapField);
+                if (mapObj != nullptr) {
+                    jobject coll = env->CallObjectMethod(mapObj, s_valuesMethod);
+                    if (coll != nullptr) {
+                        jobjectArray arr = (jobjectArray)env->CallObjectMethod(coll, s_toArrayMethod);
+                        if (arr != nullptr) {
+                            jsize n = env->GetArrayLength(arr);
+                            for (jsize i = 0; i < n; i++) {
+                                jobject obj = env->GetObjectArrayElement(arr, i);
+                                if (obj != nullptr) {
+                                    env->CallVoidMethod(obj, s_setOutlineHighlightMethod, (jboolean)false);
+                                    env->DeleteLocalRef(obj);
+                                }
+                            }
+                            env->DeleteLocalRef(arr);
+                        }
+                        env->DeleteLocalRef(coll);
+                    }
+                    env->DeleteLocalRef(mapObj);
+                }
+            }
+            s_wasOn = false;
+            return;
+        }
+
+        auto resolveClasses = [&]() -> bool {
+            if (s_isoPlayerClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_isoPlayerClass == nullptr) return false;
+            }
+            if (s_isoObjectClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/IsoObject");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_isoObjectClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_isoObjectClass == nullptr) return false;
+            }
+            if (s_gameClientClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/network/GameClient");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_gameClientClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_gameClientClass == nullptr) return false;
+            }
+            if (s_playerMapField == nullptr) {
+                s_playerMapField = env->GetStaticFieldID(s_gameClientClass, "IDToPlayerMap", "Ljava/util/HashMap;");
+                if (env->ExceptionCheck() || s_playerMapField == nullptr) { env->ExceptionClear(); s_playerMapField = nullptr; return false; }
+            }
+            if (s_valuesMethod == nullptr) {
+                if (s_hashMapClass == nullptr) {
+                    jclass localClass = FindClassSafe(env, "java/util/HashMap");
+                    if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                    s_hashMapClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                    env->DeleteLocalRef(localClass);
+                }
+                s_valuesMethod = env->GetMethodID(s_hashMapClass, "values", "()Ljava/util/Collection;");
+                if (env->ExceptionCheck() || s_valuesMethod == nullptr) { env->ExceptionClear(); s_valuesMethod = nullptr; return false; }
+            }
+            if (s_toArrayMethod == nullptr) {
+                if (s_collectionClass == nullptr) {
+                    jclass localClass = FindClassSafe(env, "java/util/Collection");
+                    if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                    s_collectionClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                    env->DeleteLocalRef(localClass);
+                }
+                s_toArrayMethod = env->GetMethodID(s_collectionClass, "toArray", "()[Ljava/lang/Object;");
+                if (env->ExceptionCheck() || s_toArrayMethod == nullptr) { env->ExceptionClear(); s_toArrayMethod = nullptr; return false; }
+            }
+            if (s_getInstanceMethod == nullptr) {
+                s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+                if (env->ExceptionCheck() || s_getInstanceMethod == nullptr) { env->ExceptionClear(); s_getInstanceMethod = nullptr; return false; }
+            }
+            if (s_setOutlineHighlightMethod == nullptr) {
+                s_setOutlineHighlightMethod = env->GetMethodID(s_isoObjectClass, "setOutlineHighlight", "(Z)V");
+                if (env->ExceptionCheck() || s_setOutlineHighlightMethod == nullptr) { env->ExceptionClear(); s_setOutlineHighlightMethod = nullptr; return false; }
+            }
+            if (s_setOutlineHighlightColMethod == nullptr) {
+                s_setOutlineHighlightColMethod = env->GetMethodID(s_isoObjectClass, "setOutlineHighlightCol", "(FFFF)V");
+                if (env->ExceptionCheck() || s_setOutlineHighlightColMethod == nullptr) { env->ExceptionClear(); s_setOutlineHighlightColMethod = nullptr; return false; }
+            }
+            return true;
+        };
+
+        if (!resolveClasses()) {
+            s_wasOn = false;
+            return;
+        }
+
+        // Local player para excluirlo (no se ve a si mismo con outline).
+        jobject localPlayerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck() || localPlayerObj == nullptr) {
+            env->ExceptionClear();
+            s_wasOn = bPlayerGlow;
+            return;
+        }
+
+        const float glowR = 0.05f;
+        const float glowG = 0.75f;
+        const float glowB = 1.0f;
+        const float glowA = std::clamp(fPlayerGlowAlpha, 0.05f, 1.0f);
+
+        jobject mapObj = env->GetStaticObjectField(s_gameClientClass, s_playerMapField);
+        if (mapObj != nullptr) {
+            jobject coll = env->CallObjectMethod(mapObj, s_valuesMethod);
+            if (coll != nullptr) {
+                jobjectArray arr = (jobjectArray)env->CallObjectMethod(coll, s_toArrayMethod);
+                if (arr != nullptr) {
+                    jsize n = env->GetArrayLength(arr);
+                    for (jsize i = 0; i < n; i++) {
+                        jobject pObj = env->GetObjectArrayElement(arr, i);
+                        if (pObj != nullptr) {
+                            // Saltar el jugador local.
+                            if (!env->IsSameObject(pObj, localPlayerObj)) {
+                                env->CallVoidMethod(pObj, s_setOutlineHighlightMethod, (jboolean)true);
+                                env->ExceptionClear();
+                                env->CallVoidMethod(pObj, s_setOutlineHighlightColMethod, glowR, glowG, glowB, glowA);
+                                env->ExceptionClear();
+                            }
+                            env->DeleteLocalRef(pObj);
+                        }
+                    }
+                    env->DeleteLocalRef(arr);
+                }
+                env->DeleteLocalRef(coll);
+            }
+            env->DeleteLocalRef(mapObj);
+        }
+
+        env->DeleteLocalRef(localPlayerObj);
+        s_wasOn = bPlayerGlow;
+    }
+
     void RenderRadar( ) {
         if (!bEnableRadar)
             return;

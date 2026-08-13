@@ -126,8 +126,16 @@ namespace ESPRadar {
     inline bool bMaxZoom = false;
     inline float fMaxZoomLimit = 3.0f;
     inline bool bZombiesDontAttack = false;
-    inline bool bVehicleAlwaysRun = false;
-    inline bool bUnlimitedAmmo = false;
+     inline bool bVehicleAlwaysRun = false;
+     inline bool bUnlimitedAmmo = false;
+
+     // Glow through walls de jugadores remotos (outline nativo del juego).
+     // Usa IsoObject.setOutlineHighlight + setOutlineHighlightCol, pintando la
+     // silueta del personaje en un FBO separado (depthMask=false) y compondiendola
+     // sobre la escena => visible a traves de paredes. Indetectable en MP (solo render).
+     inline bool bPlayerGlow = false;
+     inline float fPlayerGlowAlpha = 0.55f; // 0.05 .. 1.0
+
 
     // No Bad Moodles (opcion C): un toggle individual por stat que alimenta los
     // moodles malos. Se fuerzan a 0 (minimo) en el hilo de Update() para que el
@@ -217,6 +225,7 @@ namespace ESPRadar {
     void ApplyMaxZoom(JNIEnv* env);
     void ApplyZombiesDontAttack(JNIEnv* env);
     void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
-    void ApplyVehicleAlwaysRun(JNIEnv* env);
-    void ApplyUnlimitedAmmo(JNIEnv* env);
+     void ApplyVehicleAlwaysRun(JNIEnv* env);
+     void ApplyUnlimitedAmmo(JNIEnv* env);
+     void ApplyRemotePlayerGlow(JNIEnv* env);
 } // namespace ESPRadar

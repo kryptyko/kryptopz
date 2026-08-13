@@ -561,3 +561,29 @@ Requiere **motor instalado** (condición 0 ok). Motor removido → `getEngineSta
 
 > 📌 Detalle técnico completo en el vault → [[Motor_Siempre_Encendido_Kryptopz]]
 
+---
+
+## 22. Glow de Jugadores (v0.3.11)
+
+Checkbox **"Glow Jugadores"** en la sección **Visuals & Radar** → `ESPRadar::bPlayerGlow` (default `false`) + slider **"Glow Alpha"** (`ESPRadar::fPlayerGlowAlpha`, 0.05–1.0, default `1.0`). Hace resaltar con un outline azulado a los demás jugadores a distancia (visible a través de paredes, el juego dibuja el outline en `renderlast`).
+
+### Cómo funciona (hook en el hilo Java de render)
+- `ApplyRemotePlayerGlow(JNIEnv*)` en `esp_radar.cpp`, llamada **cada frame** desde `hkWglSwapBuffers` (patrón `ApplyVision360`/`ApplyMaxZoom`, hilo principal Java de LWJGL).
+- Itera `GameClient.IDToPlayerMap.values().toArray()` (mismo path de extracción que el radar) — evita `getInstance()` (que devuelve el jugador local).
+- Para cada remoto llama `IsoObject.setOutlineHighlight(true)` + `setOutlineHighlightCol(0.05, 0.75, 1.0, alpha)` (`(Z)V` / `(FFFF)V`). El color es azul-cian; `alpha` configurable.
+- Cachea `jclass`/`jfieldID`/`jmethodID` como global refs (`s_gameClientClass`, `s_playerMapField` (**jfieldID**), `s_valuesMethod`, `s_toArrayMethod`, `s_isoObjectClass`, `s_setOutlineHighlightMethod`, `s_setOutlineHighlightColMethod`).
+- **Early-exit**: si `bPlayerGlow == false` y nunca estuvo activo, no hace JNI (0 overhead). **Transición OFF**: limpia manualmente el outline de los remotos (el juego también lo limpia en su `renderlast`, pero se fuerza para no quedar "pegado" entre desconexiones).
+
+### Seguridad
+- El outline se dibuja del lado **cliente** (render); no hay sync de red de `outlineHighlight`. Cero detección automática (el flag ni viaja por paquetes).
+- El jugador local está excluido (no se self-glowea).
+
+### Archivos
+- `esp_radar.hpp`: flags `bPlayerGlow`, `fPlayerGlowAlpha` + declaración `ApplyRemotePlayerGlow(JNIEnv*)`.
+- `esp_radar.cpp`: implementación (cache global refs + `env->functions->`/`GetStaticObjectField` + transición ON/OFF).
+- `hook_opengl.cpp`: llamada por frame junto a `ApplyVision360`/`ApplyAlwaysHit`/`ApplyMaxZoom`.
+- `render.hpp`: checkbox "Glow Jugadores" + slider "Glow Alpha" (Visuals & Radar).
+- `config_store.hpp`: persistencia `bPlayerGlow` / `fPlayerGlowAlpha`.
+- `version.hpp`: v0.3.11.
+
+> 📌 Detalle técnico completo en el vault → [[Glow_Jugadores_Kryptopz]]

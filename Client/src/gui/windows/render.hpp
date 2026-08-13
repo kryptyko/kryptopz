@@ -40,6 +40,9 @@ inline void RenderRender( ) {
         ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
         ImGui::Checkbox("Zombie ESP", &ESPRadar::bEnableZombieESP);
         ImGui::Checkbox("Player ESP", &ESPRadar::bEnablePlayerESP);
+        ImGui::Checkbox("Glow Jugadores", &ESPRadar::bPlayerGlow);
+        if (ESPRadar::bPlayerGlow)
+            ImGui::SliderFloat("Glow Alpha", &ESPRadar::fPlayerGlowAlpha, 0.05f, 1.0f, "%.2f");
         ImGui::Checkbox("ESP Boxes", &ESPRadar::bESPShowBoxes);
         ImGui::Checkbox("ESP Distance", &ESPRadar::bESPShowDistance);
         ImGui::Checkbox("ESP Health", &ESPRadar::bESPShowHealth);
