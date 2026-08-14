@@ -702,19 +702,25 @@ Al subir el tope a **10 GB**, el `jvmHeapUsed` sube hasta ~5 GB y luego el GC **
 
 ---
 
-## 26. Always Day (v0.3.15)
+## 26. Always Day (v0.3.16)
 
 Checkbox **"Always Day"** en la pestaña **Player** (`player.hpp`), junto a "Night Vision" → `ESPRadar::bAlwaysDay` (default `false`, persistido). La iluminación del render es **siempre de día** (sin tocar el reloj del juego).
 
-### Cómo funciona (cheat nativo + bypass de rol)
-- El juego ya tiene `CheatType.ALWAYS_DAY`: `ClimateManager.getDayLightStrength()`/`getNightStrength()` (ClimateManager.java:463-469) devuelven `1.0F`/`0.0F` si `IsoPlayer.isAlwaysDayCheat()` (IsoGameCharacter.java:12947 = `getCheats().isSet(ALWAYS_DAY)`).
-- `setAlwaysDayCheat()` está gateado por `Role.hasCapability(Capability.ClimateManager)` (solo admins) → se usa el **bypass EnumSet** `SetCheatDirect("ALWAYS_DAY", true)` (mismo patrón GOD_MODE/HEALTH).
-- Se mantiene cada 50ms en `ESPRadar::Update()` (esp_radar.cpp) porque `ExtraInfoPacket.process` (ExtraInfoPacket.java:217) resetea `ALWAYS_DAY` a `false` en cada sync de cheats (no-admin).
+### Fix v0.3.16 (el cheat nativo no aplicaba en SP)
+- **Causa raíz**: `getDayLightStrength()`/`getNightStrength()` (ClimateManager.java:464/468) → `isAlwaysDayCheat()` → `PlayerCheats.isSet(ALWAYS_DAY)` = `isCheatAllowed() && cheats.contains(...)` (PlayerCheats.java:22-32). En **Solo** los 3 flags de `isCheatAllowed()` (`Core.debug || GameClient.client || GameServer.server`) son false → `SetCheatDirect("ALWAYS_DAY", true)` (v0.3.15) escribía el EnumSet pero `isSet()` devolvía false → el cheat **no tenía efecto** en SP.
+- **Nuevo mecanismo**: `ApplyAlwaysDay(JNIEnv*)` (esp_radar.cpp) se llama **cada frame** desde `hkWglSwapBuffers` (patrón ApplyVision360). Escribe el override de los `ClimateFloat` directamente:
+  - `dayLightStrength.setOverride(1.0f, 1.0f)` → `getDayLightStrength()` = 1.0
+  - `nightStrength.setOverride(0.0f, 1.0f)` → `getNightStrength()` = 0.0
+  - `ambient.setOverride(1.0f, 1.0f)` → `getAmbient()` = 1.0
+  - `ClimateFloat.setOverride` (ClimateManager.java:2850, público) con `interpolate=1.0` → `calculate()` (2917-2922) fija `finalValue = override`, ignorando `internalValue`.
+  - OFF (transición) → 3× `setEnableOverride(false)` restaura el clima real.
+  - Re-aplicación por frame necesaria: `WeatherPeriod.update()` (866→1139) re-setea el override de `dayLightStrength` cada minuto-clima en SP.
+- **Ventajas sobre el intento v0.3.15**: sin `Core.debug` (evita logging debug, asserts `MatrixStack`, bit 2048 `isDebugMode` en red y `connect-debug-used`), sin `GameClient/GameServer`, puro client-side, funciona en SP y MP, indetectable.
 
 ### Efectos
 1. `SkyBox`, `LightingJNI.calculateVisionCone` (LightingJNI.java:497) y `RenderSettings` (131-132) usan los getters → render siempre con luz de día; también ilumina el cono de visión del jugador.
 2. **El reloj no se toca** (sigue habiendo "noche" a nivel hora), solo la luz.
 3. Zombies sin penalidad de oscuridad (`IsoZombie.java:5551` usa `getDayLightStrength()`).
-4. **Indetectable**: flag client-side en EnumSet, nunca viaja por red.
+4. **Indetectable**: override de floats client-side, nunca viaja por red.
 
 > 📌 Nota del vault → [[Always_Day_Kryptopz]]

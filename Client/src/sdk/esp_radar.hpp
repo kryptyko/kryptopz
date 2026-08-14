@@ -238,4 +238,5 @@ namespace ESPRadar {
      void ApplyVehicleAlwaysRun(JNIEnv* env);
      void ApplyUnlimitedAmmo(JNIEnv* env);
      void ApplyRemotePlayerGlow(JNIEnv* env);
+     void ApplyAlwaysDay(JNIEnv* env);
 } // namespace ESPRadar

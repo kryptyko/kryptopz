@@ -308,9 +308,6 @@ namespace ESPRadar {
         if (bHealthCheat) {
             KryptopzSDK::Bindings::Player::SetCheatDirect("HEALTH", true);
         }
-        if (bAlwaysDay) {
-            KryptopzSDK::Bindings::Player::SetCheatDirect("ALWAYS_DAY", true);
-        }
 
         // Always Headshot cheat: force critical hit on local player via JNI.
         // La probabilidad la controla el slider (0-100%). Se decide por golpe, no por tick:
@@ -2545,6 +2542,126 @@ namespace ESPRadar {
 
         env->DeleteLocalRef(localPlayerObj);
         s_wasOn = bPlayerGlow;
+    }
+
+    void ApplyAlwaysDay(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+
+        // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
+        if (!bAlwaysDay && !s_wasOn)
+            return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
+        // Cachear clases y field/method IDs como global refs para no buscar cada frame.
+        static jclass s_climateManagerClass = nullptr;
+        static jclass s_climateFloatClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jfieldID s_dayLightField = nullptr;
+        static jfieldID s_nightField = nullptr;
+        static jfieldID s_ambientField = nullptr;
+        static jmethodID s_setOverrideMethod = nullptr;
+        static jmethodID s_setEnableOverrideMethod = nullptr;
+
+        auto resolveClasses = [&]() -> bool {
+            if (s_climateManagerClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/weather/ClimateManager");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_climateManagerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_climateManagerClass == nullptr) return false;
+            }
+            if (s_climateFloatClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/weather/ClimateManager$ClimateFloat");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_climateFloatClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_climateFloatClass == nullptr) return false;
+            }
+            if (s_getInstanceMethod == nullptr) {
+                s_getInstanceMethod = env->GetStaticMethodID(s_climateManagerClass, "getInstance", "()Lzombie/iso/weather/ClimateManager;");
+                if (env->ExceptionCheck() || s_getInstanceMethod == nullptr) { env->ExceptionClear(); s_getInstanceMethod = nullptr; return false; }
+            }
+            if (s_dayLightField == nullptr) {
+                s_dayLightField = env->GetFieldID(s_climateManagerClass, "dayLightStrength", "Lzombie/iso/weather/ClimateManager$ClimateFloat;");
+                if (env->ExceptionCheck() || s_dayLightField == nullptr) { env->ExceptionClear(); s_dayLightField = nullptr; return false; }
+            }
+            if (s_nightField == nullptr) {
+                s_nightField = env->GetFieldID(s_climateManagerClass, "nightStrength", "Lzombie/iso/weather/ClimateManager$ClimateFloat;");
+                if (env->ExceptionCheck() || s_nightField == nullptr) { env->ExceptionClear(); s_nightField = nullptr; return false; }
+            }
+            if (s_ambientField == nullptr) {
+                s_ambientField = env->GetFieldID(s_climateManagerClass, "ambient", "Lzombie/iso/weather/ClimateManager$ClimateFloat;");
+                if (env->ExceptionCheck() || s_ambientField == nullptr) { env->ExceptionClear(); s_ambientField = nullptr; return false; }
+            }
+            if (s_setOverrideMethod == nullptr) {
+                s_setOverrideMethod = env->GetMethodID(s_climateFloatClass, "setOverride", "(FF)V");
+                if (env->ExceptionCheck() || s_setOverrideMethod == nullptr) { env->ExceptionClear(); s_setOverrideMethod = nullptr; return false; }
+            }
+            if (s_setEnableOverrideMethod == nullptr) {
+                s_setEnableOverrideMethod = env->GetMethodID(s_climateFloatClass, "setEnableOverride", "(Z)V");
+                if (env->ExceptionCheck() || s_setEnableOverrideMethod == nullptr) { env->ExceptionClear(); s_setEnableOverrideMethod = nullptr; return false; }
+            }
+            return true;
+        };
+
+        if (!resolveClasses()) {
+            s_wasOn = false;
+            return;
+        }
+
+        jobject climateManagerObj = env->CallStaticObjectMethod(s_climateManagerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck() || climateManagerObj == nullptr) {
+            env->ExceptionClear();
+            s_wasOn = false;
+            return;
+        }
+
+        jobject dayLightObj = env->GetObjectField(climateManagerObj, s_dayLightField);
+        jobject nightObj = env->GetObjectField(climateManagerObj, s_nightField);
+        jobject ambientObj = env->GetObjectField(climateManagerObj, s_ambientField);
+
+        if (bAlwaysDay) {
+            // Forzar los ClimateFloat: con interpolate=1.0 el calculate() del juego fija
+            // finalValue = override, ignorando internalValue (la hora real no se toca).
+            if (dayLightObj != nullptr) {
+                env->CallVoidMethod(dayLightObj, s_setOverrideMethod, 1.0f, 1.0f);
+                env->ExceptionClear();
+            }
+            if (nightObj != nullptr) {
+                env->CallVoidMethod(nightObj, s_setOverrideMethod, 0.0f, 1.0f);
+                env->ExceptionClear();
+            }
+            if (ambientObj != nullptr) {
+                env->CallVoidMethod(ambientObj, s_setOverrideMethod, 1.0f, 1.0f);
+                env->ExceptionClear();
+            }
+            s_wasOn = true;
+        } else if (s_wasOn) {
+            // Transicion OFF: restaurar el clima real (desactiva los overrides forzados).
+            if (dayLightObj != nullptr) {
+                env->CallVoidMethod(dayLightObj, s_setEnableOverrideMethod, (jboolean)false);
+                env->ExceptionClear();
+            }
+            if (nightObj != nullptr) {
+                env->CallVoidMethod(nightObj, s_setEnableOverrideMethod, (jboolean)false);
+                env->ExceptionClear();
+            }
+            if (ambientObj != nullptr) {
+                env->CallVoidMethod(ambientObj, s_setEnableOverrideMethod, (jboolean)false);
+                env->ExceptionClear();
+            }
+            s_wasOn = false;
+        }
+
+        if (dayLightObj != nullptr) env->DeleteLocalRef(dayLightObj);
+        if (nightObj != nullptr) env->DeleteLocalRef(nightObj);
+        if (ambientObj != nullptr) env->DeleteLocalRef(ambientObj);
+        env->DeleteLocalRef(climateManagerObj);
     }
 
     void RenderRadar( ) {

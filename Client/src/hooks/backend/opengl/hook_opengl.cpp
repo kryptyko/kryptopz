@@ -51,6 +51,7 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
                 ESPRadar::ApplyVehicleAlwaysRun(env);
                 ESPRadar::ApplyUnlimitedAmmo(env);
                 ESPRadar::ApplyRemotePlayerGlow(env);
+                ESPRadar::ApplyAlwaysDay(env);
             } else if (pJVM->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) == JNI_OK) {
                 ESPRadar::ApplyVision360(env);
                 ESPRadar::ApplyAlwaysHit(env);
@@ -59,6 +60,7 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
                 ESPRadar::ApplyVehicleAlwaysRun(env);
                 ESPRadar::ApplyUnlimitedAmmo(env);
                 ESPRadar::ApplyRemotePlayerGlow(env);
+                ESPRadar::ApplyAlwaysDay(env);
             }
         }
 
