@@ -308,6 +308,9 @@ namespace ESPRadar {
         if (bHealthCheat) {
             KryptopzSDK::Bindings::Player::SetCheatDirect("HEALTH", true);
         }
+        if (bAlwaysDay) {
+            KryptopzSDK::Bindings::Player::SetCheatDirect("ALWAYS_DAY", true);
+        }
 
         // Always Headshot cheat: force critical hit on local player via JNI.
         // La probabilidad la controla el slider (0-100%). Se decide por golpe, no por tick:

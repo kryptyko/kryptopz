@@ -130,6 +130,7 @@ namespace ESPRadar {
     inline bool bAlwaysHeadshot = false;
     inline float fAlwaysHeadshotChance = 100.0f;
     inline bool bVision360 = false;
+    inline bool bAlwaysDay = false;
     inline bool bAlwaysHit = false;
     inline bool bMaxZoom = false;
     inline float fMaxZoomLimit = 3.0f;

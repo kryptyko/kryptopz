@@ -87,6 +87,9 @@ inline void RenderPlayer( ) {
             if (ImGui::Checkbox("Night Vision", &checkbox[5])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setWearingNightVisionGoggles", checkbox[5]);
             }
+            if (ImGui::Checkbox("Always Day", &ESPRadar::bAlwaysDay)) {
+                // Now handled in esp_radar.cpp Update loop
+            }
 
             ImGui::Spacing( );
             ImGui::Separator( );

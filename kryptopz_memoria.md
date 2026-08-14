@@ -699,3 +699,22 @@ Al subir el tope a **10 GB**, el `jvmHeapUsed` sube hasta ~5 GB y luego el GC **
 - Verificación: en el HUD debug (`Ctrl+Shift+F9` → JNI Debug), `[Mem/Refs]` muestra `jvmHeapTotal` ≈ 10240 MB y `jvmHeapUsed` oscilando (p.ej. 5→2 GB).
 
 > 📌 Detalle técnico completo en el vault → [[Fugas_JNI_y_GC_Kryptopz]] y [[Pruebas_Freezes_JNI_Kryptopz]]
+
+---
+
+## 26. Always Day (v0.3.15)
+
+Checkbox **"Always Day"** en la pestaña **Player** (`player.hpp`), junto a "Night Vision" → `ESPRadar::bAlwaysDay` (default `false`, persistido). La iluminación del render es **siempre de día** (sin tocar el reloj del juego).
+
+### Cómo funciona (cheat nativo + bypass de rol)
+- El juego ya tiene `CheatType.ALWAYS_DAY`: `ClimateManager.getDayLightStrength()`/`getNightStrength()` (ClimateManager.java:463-469) devuelven `1.0F`/`0.0F` si `IsoPlayer.isAlwaysDayCheat()` (IsoGameCharacter.java:12947 = `getCheats().isSet(ALWAYS_DAY)`).
+- `setAlwaysDayCheat()` está gateado por `Role.hasCapability(Capability.ClimateManager)` (solo admins) → se usa el **bypass EnumSet** `SetCheatDirect("ALWAYS_DAY", true)` (mismo patrón GOD_MODE/HEALTH).
+- Se mantiene cada 50ms en `ESPRadar::Update()` (esp_radar.cpp) porque `ExtraInfoPacket.process` (ExtraInfoPacket.java:217) resetea `ALWAYS_DAY` a `false` en cada sync de cheats (no-admin).
+
+### Efectos
+1. `SkyBox`, `LightingJNI.calculateVisionCone` (LightingJNI.java:497) y `RenderSettings` (131-132) usan los getters → render siempre con luz de día; también ilumina el cono de visión del jugador.
+2. **El reloj no se toca** (sigue habiendo "noche" a nivel hora), solo la luz.
+3. Zombies sin penalidad de oscuridad (`IsoZombie.java:5551` usa `getDayLightStrength()`).
+4. **Indetectable**: flag client-side en EnumSet, nunca viaja por red.
+
+> 📌 Nota del vault → [[Always_Day_Kryptopz]]
