@@ -724,3 +724,26 @@ Checkbox **"Always Day"** en la pestaña **Player** (`player.hpp`), junto a "Nig
 4. **Indetectable**: override de floats client-side, nunca viaja por red.
 
 > 📌 Nota del vault → [[Always_Day_Kryptopz]]
+
+---
+
+## 27. Full Bright (v0.3.17)
+
+Checkbox **"Full Bright"** en la pestaña **Render** (`render.hpp`, junto a "Vision 360") → `ESPRadar::bFullBright` (default `false`, persistido). Renderiza **todas** las sprites en blanco pleno (`ColorInfo 1,1,1`): habitaciones cerradas/interiores iluminadas (se ven dentro, sin ocultación por `darkMulti`/blackout) y el exterior también (noche sin sombras).
+
+### Cómo funciona (palanca sobre `fboRenderChunk.nolighting`)
+- Se escribe `defaultValue=true` del `BooleanDebugOption nolighting` (`FBORenderDebugOptions.java:19`, debugOnly). Como `getValue()` devuelve `getDefaultValue()` si `!Core.debug` (`BooleanDebugOption.java:30`), el render lo lee como ON **sin tocar `Core.debug`** (mismo truco que Always Hit) → indetectable en MP.
+- `ApplyFullBright(JNIEnv*)` en `esp_radar.cpp`, llamada **cada frame** desde `hkWglSwapBuffers` (patrón `ApplyAlwaysHit`). Cadena cacheada: `DebugOptions.instance` → `fboRenderChunk` → `nolighting` → `SetBooleanField(defaultValue)`.
+- Con ON las sprites se renderizan con `ColorInfo(1,1,1)` **después** del fade de blackout (`IsoGridSquare.java:1336-1338`, `FBORenderCell.java:2307`) → gana sobre la oscuridad de cuartos no visibles.
+- **Readback**: `getValue()` → `g_JNIDebug.fullBrightActive` (HUD debug `Ctrl+Shift+F9` → línea "Full Bright: OK/FAIL/OFF").
+- Solo afecta el **render**; `getLightLevel()` de gameplay (visión zombie, sneaking) no cambia.
+
+### Archivos
+- `esp_radar.hpp`: `bFullBright` + `ApplyFullBright` + `JNIDebugStatus.fullBrightActive`.
+- `esp_radar.cpp`: implementación + línea en HUD debug.
+- `hook_opengl.cpp`: llamada por frame junto a `ApplyAlwaysDay`.
+- `render.hpp`: checkbox "Full Bright".
+- `config_store.hpp`: persistencia `bFullBright`.
+- `version.hpp`: v0.3.17.
+
+> 📌 Detalle técnico completo en el vault → [[Full_Bright_Kryptopz]]

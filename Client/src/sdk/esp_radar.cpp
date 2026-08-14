@@ -1510,6 +1510,154 @@ namespace ESPRadar {
         s_wasOn = bAlwaysHit;
     }
 
+    void ApplyFullBright(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+
+        // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
+        if (!bFullBright && !s_wasOn)
+            return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
+        // Cadena objetivo: DebugOptions.instance.fboRenderChunk.nolighting
+        // (BooleanDebugOption debugOnly, FBORenderDebugOptions.java). Al escribir su
+        // campo protegido defaultValue, getValue() devuelve getDefaultValue() sin
+        // tocar Core.debug => no se activa el modo debug ante el servidor (bit 2048).
+        // Con nolighting=true todas las sprites se renderizan con ColorInfo(1,1,1)
+        // (aplicado DESPUES del fade de blackout de habitaciones), iluminando
+        // habitaciones cerradas y cuartos no visibles. Indetectable en MP (solo render).
+        static jclass s_debugOptionsClass = nullptr;
+        static jclass s_fboRenderDebugOptionsClass = nullptr;
+        static jclass s_booleanDebugOptionClass = nullptr;
+        static jfieldID s_instanceField = nullptr;
+        static jfieldID s_fboRenderChunkField = nullptr;
+        static jfieldID s_nolightingField = nullptr;
+        static jfieldID s_defaultValueField = nullptr;
+
+        if (s_debugOptionsClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/debug/DebugOptions");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_debugOptionsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_instanceField == nullptr) {
+            s_instanceField = env->GetStaticFieldID(s_debugOptionsClass, "instance", "Lzombie/debug/DebugOptions;");
+            if (env->ExceptionCheck( ) || s_instanceField == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject instanceObj = env->GetStaticObjectField(s_debugOptionsClass, s_instanceField);
+        if (env->ExceptionCheck( ) || instanceObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_fboRenderChunkField == nullptr) {
+            s_fboRenderChunkField = env->GetFieldID(s_debugOptionsClass, "fboRenderChunk", "Lzombie/iso/fboRenderChunk/FBORenderDebugOptions;");
+            if (env->ExceptionCheck( ) || s_fboRenderChunkField == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(instanceObj);
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jobject fboRenderChunkObj = env->GetObjectField(instanceObj, s_fboRenderChunkField);
+        if (env->ExceptionCheck( ) || fboRenderChunkObj == nullptr) {
+            env->ExceptionClear( );
+            env->DeleteLocalRef(instanceObj);
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_fboRenderDebugOptionsClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/iso/fboRenderChunk/FBORenderDebugOptions");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(instanceObj);
+                env->DeleteLocalRef(fboRenderChunkObj);
+                s_wasOn = false;
+                return;
+            }
+            s_fboRenderDebugOptionsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_nolightingField == nullptr) {
+            s_nolightingField = env->GetFieldID(s_fboRenderDebugOptionsClass, "nolighting", "Lzombie/debug/BooleanDebugOption;");
+            if (env->ExceptionCheck( ) || s_nolightingField == nullptr) {
+                env->ExceptionClear( );
+                s_nolightingField = nullptr;
+            }
+        }
+
+        if (s_booleanDebugOptionClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/debug/BooleanDebugOption");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(instanceObj);
+                env->DeleteLocalRef(fboRenderChunkObj);
+                s_wasOn = false;
+                return;
+            }
+            s_booleanDebugOptionClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_defaultValueField == nullptr) {
+            s_defaultValueField = env->GetFieldID(s_booleanDebugOptionClass, "defaultValue", "Z");
+            if (env->ExceptionCheck( ) || s_defaultValueField == nullptr) {
+                env->ExceptionClear( );
+                s_defaultValueField = nullptr;
+            }
+        }
+
+        static jmethodID s_getValueMethod = nullptr;
+        if (s_getValueMethod == nullptr) {
+            s_getValueMethod = env->GetMethodID(s_booleanDebugOptionClass, "getValue", "()Z");
+            if (env->ExceptionCheck( ) || s_getValueMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getValueMethod = nullptr;
+            }
+        }
+
+        g_JNIDebug.fullBrightActive = false;
+        if (s_nolightingField != nullptr && s_defaultValueField != nullptr) {
+            jobject nolightingObj = env->GetObjectField(fboRenderChunkObj, s_nolightingField);
+            if (!env->ExceptionCheck( ) && nolightingObj != nullptr) {
+                env->SetBooleanField(nolightingObj, s_defaultValueField, bFullBright ? (jboolean)1 : (jboolean)0);
+                env->ExceptionClear( );
+
+                // Readback: verificar que getValue() (lo que lee el render) refleja el cambio.
+                if (s_getValueMethod != nullptr) {
+                    g_JNIDebug.fullBrightActive = env->CallBooleanMethod(nolightingObj, s_getValueMethod) != 0;
+                    env->ExceptionClear( );
+                }
+                env->DeleteLocalRef(nolightingObj);
+            } else {
+                env->ExceptionClear( );
+            }
+        }
+
+        env->DeleteLocalRef(fboRenderChunkObj);
+        env->DeleteLocalRef(instanceObj);
+
+        s_wasOn = bFullBright;
+    }
+
     // Max Zoom: amplia el tope de zoom del juego sobrescribiendo el array
     // MultiTextureFBO2.zoomLevels (privado). El scroll (getNextZoom) navega esos
     // niveles y getMaxZoom() = zoomLevels[0], asi que insertar el nuevo tope como
@@ -3189,6 +3337,12 @@ namespace ESPRadar {
                     ImGui::TextColored(g_JNIDebug.alwaysHitActive ? ImVec4(0.2f, 1.0f, 0.2f, 1.0f) : ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Always Hit: %s", hitState);
                 } else {
                     ImGui::TextDisabled("  Always Hit: OFF");
+                }
+                if (ESPRadar::bFullBright) {
+                    const char* brightState = g_JNIDebug.fullBrightActive ? "OK (getValue = true)" : "FAIL (getValue = false)";
+                    ImGui::TextColored(g_JNIDebug.fullBrightActive ? ImVec4(0.2f, 1.0f, 0.2f, 1.0f) : ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Full Bright: %s", brightState);
+                } else {
+                    ImGui::TextDisabled("  Full Bright: OFF");
                 }
                 if (!g_JNIDebug.lastException.empty( )) {
                     ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "  Last Ex: %s", g_JNIDebug.lastException.c_str( ));

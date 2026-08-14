@@ -72,6 +72,7 @@ namespace KryptopzConfig {
         else if (key == "bVision360") bVision360 = bv;
         else if (key == "bAlwaysDay") bAlwaysDay = bv;
         else if (key == "bAlwaysHit") bAlwaysHit = bv;
+        else if (key == "bFullBright") bFullBright = bv;
         else if (key == "bMaxZoom") bMaxZoom = bv;
         else if (key == "fMaxZoomLimit") fMaxZoomLimit = std::stof(value);
         else if (key == "bZombiesDontAttack") bZombiesDontAttack = bv;
@@ -191,6 +192,7 @@ namespace KryptopzConfig {
         file << "bVision360=" << (bVision360 ? "1" : "0") << "\n";
         file << "bAlwaysDay=" << (bAlwaysDay ? "1" : "0") << "\n";
         file << "bAlwaysHit=" << (bAlwaysHit ? "1" : "0") << "\n";
+        file << "bFullBright=" << (bFullBright ? "1" : "0") << "\n";
         file << "bMaxZoom=" << (bMaxZoom ? "1" : "0") << "\n";
         file << "fMaxZoomLimit=" << fMaxZoomLimit << "\n";
         file << "bZombiesDontAttack=" << (bZombiesDontAttack ? "1" : "0") << "\n";

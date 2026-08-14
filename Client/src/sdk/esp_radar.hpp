@@ -65,6 +65,7 @@ struct JNIDebugStatus {
     bool criticalHitActive = false;
     bool criticalHitCheatOn = false;
     bool alwaysHitActive = false;
+    bool fullBrightActive = false;
     std::string lastException;
 
     // Telemetria anti-fuga de refs (v0.3.13): memoria privada del proceso (nativo,
@@ -132,6 +133,7 @@ namespace ESPRadar {
     inline bool bVision360 = false;
     inline bool bAlwaysDay = false;
     inline bool bAlwaysHit = false;
+    inline bool bFullBright = false;
     inline bool bMaxZoom = false;
     inline float fMaxZoomLimit = 3.0f;
     inline bool bZombiesDontAttack = false;
@@ -239,4 +241,5 @@ namespace ESPRadar {
      void ApplyUnlimitedAmmo(JNIEnv* env);
      void ApplyRemotePlayerGlow(JNIEnv* env);
      void ApplyAlwaysDay(JNIEnv* env);
+     void ApplyFullBright(JNIEnv* env);
 } // namespace ESPRadar

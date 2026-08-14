@@ -20,6 +20,9 @@ inline void RenderRender( ) {
         if (ImGui::Checkbox("Vision 360", &ESPRadar::bVision360)) {
             // Now handled in hook_opengl.cpp (ApplyVision360)
         }
+        if (ImGui::Checkbox("Full Bright", &ESPRadar::bFullBright)) {
+            // Now handled in hook_opengl.cpp (ApplyFullBright)
+        }
         if (ImGui::Checkbox("Max Zoom", &ESPRadar::bMaxZoom)) {
             // Now handled in hook_opengl.cpp (ApplyMaxZoom)
         }
