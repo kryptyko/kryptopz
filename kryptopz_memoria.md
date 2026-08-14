@@ -747,3 +747,18 @@ Checkbox **"Full Bright"** en la pestaña **Render** (`render.hpp`, junto a "Vis
 - `version.hpp`: v0.3.17.
 
 > 📌 Detalle técnico completo en el vault → [[Full_Bright_Kryptopz]]
+
+---
+
+## 28. Modo Debug en MP (`Core.debug`) — Detectabilidad (análisis)
+
+**Veredicto**: activar `Core.debug = true` en MP es **detectable y auto-bloqueante**. Hay **2 vectores**:
+
+1. **Auto-desconexión client-side** al conectar (`ConnectToServerState.TestTCP`, ConnectToServerState.java:191): el cliente se niega a entrar si `Core.debug` y el rol no tiene `ConnectWithDebug` (solo admin la tiene; gm NO; moderator la elimina explícitamente) → `forceDisconnect("connect-debug-used")`.
+2. **AntiCheat.Power server-side (el killer)**: `getBooleanVariables()` emite el bit 2048 (`isDebugMode`) cada vez que `Core.debug=true` (NetworkPlayerVariables.java:28), viaja en `PlayerPacket{Reliable,Unreliable}.booleanVariables`, y el servidor lo valida con `AntiCheatPower` → `"invalid mode"` si tu rol no tiene `ConnectWithDebug` → `antiCheatPermission` default **2 (Kick)** con `maxSuspiciousCounter=1` → **kick al primer paquete** (logueado a chat admin + userlog).
+
+**Por qué no se evade**: el servidor calcula la máscara desde su propia copia del rol; el bit se emite incondicionalmente en cada sync; parchear `NetworkPlayerVariables.getBooleanVariables` no es viable vía JNI de campos.
+
+**Vía válida** (la que usa el proyecto): **no** tocar `Core.debug`; emular cada opción debug-only escribiendo `BooleanDebugOption.defaultValue` (Full Bright, Always Hit) → bit 2048 nunca se serializa → indetectable.
+
+> 📌 Detalle técnico completo en el vault → [[Debug_Mode_MP_Kryptopz]]
