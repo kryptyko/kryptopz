@@ -822,3 +822,43 @@ Menú por tecla **Insert** con 6 tabs (Info, Character, PlayerEditor, Visuals, M
 - Muchas features marcan **"Logged BikiniTools" / "Type 12 / Type 8"** → requieren AntiCheat 8/12 desactivado; EtherMenu es menos "stealth" que Kryptopz.
 
 > 📌 Detalle técnico completo en el vault → [[EtherMenu_Lite_PZ_Analisis]]
+
+---
+
+## 30. No Recoil (v0.3.21, aprobado)
+
+Checkbox **"No Recoil"** en la pestaña **Player** (`player.hpp`) → `ESPRadar::bNoRecoil`
+(default `false`, persistido). Escribe cada frame las stats del arma en mano (`ApplyNoRecoil`,
+esp_radar.cpp ~:3415, llamada desde `hkWglSwapBuffers`):
+
+- `setRecoilDelay(1)` + `setCriticalChance(100)` + `setAimingTime(0)` + `setAlwaysKnockdown(true)`
+  sobre `HandWeapon` (tras `getInstance→getPrimaryHandItem→IsInstanceOf`).
+- **Restauración robusta**: cache de originales por `getFullType()` + global ref del arma en mano;
+  restaura al cambiar de arma y al apagar.
+- **⚠️ Bug crítico y fix**: `setRecoilDelay(0)` producía `0/0=NaN` en
+  `SwipeStatePlayer.singleShootSpeed` (PZMath.max(0.5,NaN)=NaN) → congelaba la animación del
+  disparo → solo 1 tiro + pose "semisentada" hasta soltar/re-apuntar. **Fix**: `setRecoilDelay(1)`
+  (mínimo no-cero) → animación sana y cadencia casi instantánea igual.
+- Indetectable en MP: recoil/criticalChance/knockdown nunca viajan en `WeaponHit`.
+
+> 📌 Detalle técnico completo en el vault → [[No_Recoil_Kryptopz]]
+
+---
+
+## 31. Optimal Calories / Weight (v0.3.21, SP-only)
+
+Sección **"Optimal Nutrition"** en la pestaña **Player** (`player.hpp`): toggles
+`bOptimalCalories`/`bOptimalWeight` + sliders `fOptimalCalories`(1200)/`fOptimalWeight`(80),
+persistidos. `ApplyOptimalNutrition` (esp_radar.cpp ~:2951) corre cada 50ms desde `Update()`
+y escribe `Nutrition.setCalories`/`setWeight` si el valor está fuera del objetivo.
+
+**Comportamiento real (⚠️ SP-only, no es visual)**:
+- **Ancla, no corrige**: el peso/calorías quedan clavados al objetivo mientras esté ON.
+- **En SP** el proceso local es el server → el valor interno real se congela (no es solo
+  visual: lo usan Thermoregulator, moodle de peso y `applyTraitFromWeight`).
+- **En MP no funciona**: el cliente no corre `updateCalories`/`setWeight`
+  (Nutrition.java:62/168, gateados por `!GameClient.client`) y el server envía
+  `PlayerStatsPacket` con `nutrition.load()` cada ~1s (`statsUpdateLimit=1000ms`) → pisa
+  nuestros valores.
+
+> 📌 Detalle técnico completo en el vault → [[Optimal_Nutrition_Kryptopz]]

@@ -24,7 +24,7 @@
 |---|---|---|---|---|
 | 0 | Base limpia (commit mapa v0.3.18–20) | — | ✅ aprobado | v0.3.20 |
 | 1 | Optimal Calories / Weight | Bajo | ⚠️ SP-only (ancla peso) | v0.3.21 |
-| 2 | No Recoil (incl. alwaysKnockdown) | Bajo | 🔧 en curso | v0.3.21 |
+| 2 | No Recoil (incl. alwaysKnockdown) | Bajo | ✅ aprobado | v0.3.21 |
 | 3 | Set Kills / Hours Survived | Bajo | ⏳ pendiente | v0.3.21 |
 | 4 | Unlimited Condition + AutoRepair | Medio | ⏳ pendiente | v0.3.21 |
 | 5 | Safe Teleport | Medio-Alto | ⏳ pendiente | v0.3.21 |
@@ -132,7 +132,22 @@ animación del disparo se congelaba → solo 1 tiro + pose de disparo clavada
 (`WeaponHit` solo lleva daño/rango/fuerza/dirección). Indetectable en MP.
 
 **Commit**: `Fix No Recoil v0.3.21: setRecoilDelay(1) en vez de 0 (evita NaN en singleShootSpeed)`
-**Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_125534.dll` · **Aprobado**: ⏳ pendiente de test en juego
+**Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_125534.dll` · **Aprobado**: ✅ 2026-08-15
+
+**Checklist de prueba** (resultado):
+- [x] Disparo continuo funcionando (mantener botón) sin animación rota.
+- [x] `setAlwaysKnockdown` → zombis caen siempre.
+- [x] Apagar → recoil/knockdown vuelven a la normalidad.
+
+### Cómo revertir la Fase 2 (No Recoil)
+- **Código**: `git revert 8030bbc` vuelve al estado `985d35f` (No Recoil con
+  `setRecoilDelay(0)`, que tenía el bug de disparo); `git revert 985d35f` elimina
+  la feature completa.
+- **DLL**: `Injector.exe "Client\Build\Release\archive\KryptopzRelease_v0.3.21_20260815_123138.dll"`
+  (pre-fix, con el bug) o el build previo a la feature si se quisiera.
+- **Snapshots involucrados**:
+  - `KryptopzRelease.dll_v0.3.21_20260815_123138.dll` → v0.3.21 con `setRecoilDelay(0)` (bug de disparo).
+  - `KryptopzRelease.dll_v0.3.21_20260815_125534.dll` → v0.3.21 con `setRecoilDelay(1)` (fix, aprobado).
 
 ---
 
@@ -276,6 +291,7 @@ admin humano al atravesar paredes. SP 100% seguro.
 | Fecha | Fase | Resultado | Snapshot | Commit |
 |---|---|---|---|---|
 | 2026-08-15 | 0 | ✅ Aprobado (base limpia) | — | `170a2be` |
+| 2026-08-15 | 2 | ✅ Aprobado (No Recoil fix) | `...v0.3.21_20260815_125534.dll` | `8030bbc` |
 
 ---
 
