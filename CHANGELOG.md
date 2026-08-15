@@ -315,7 +315,7 @@ humano al ver movimiento rápido.
 |---|---|---|---|---|
 | 2026-08-15 | 0 | ✅ Aprobado (base limpia) | — | `170a2be` |
 | 2026-08-15 | 2 | ✅ Aprobado (No Recoil fix) | `...v0.3.21_20260815_125534.dll` | `8030bbc` |
-| 2026-08-15 | 5 | ✅ Aprobado (Safe Teleport) | `...v0.3.22_20260815_155851.dll` | *este commit* |
+| 2026-08-15 | 5 | ✅ Aprobado (Safe Teleport) | `...v0.3.22_20260815_155851.dll` | `25aa8b4` |
 
 ---
 
