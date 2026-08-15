@@ -3648,7 +3648,11 @@ namespace ESPRadar {
         }
 
         // Aplicar: sin retroceso + chance critica maxima + aiming instantaneo + siempre derriba.
-        env->CallVoidMethod(weaponObj, s_setRecoilDelayMethod, 0);
+        // Nota: setRecoilDelay(1) en vez de 0 -> 0 provocaba 0/0=NaN en
+        // SwipeStatePlayer.singleShootSpeed (PZMath.max(0.5,NaN)=NaN) y congelaba la
+        // animacion del disparo (solo 1 tiro + pose de disparo clavada). Con 1 el
+        // singleShootSpeed queda sano y la cadencia es casi instantanea igualmente.
+        env->CallVoidMethod(weaponObj, s_setRecoilDelayMethod, 1);
         env->ExceptionClear( );
         env->CallVoidMethod(weaponObj, s_setCriticalChanceMethod, 100.0f);
         env->ExceptionClear( );

@@ -118,15 +118,21 @@ Incluye `setAlwaysKnockdown(true)` (decisión del usuario: siempre derriba).
 - [x] `version.hpp` — v0.3.21
 
 **Checklist de prueba**:
-- [ ] Disparar con arma de fuego → sin retroceso, crosshair estable.
+- [x] Disparar con arma de fuego → sin retroceso, crosshair estable.
 - [ ] `setAlwaysKnockdown` → los zombis golpeados caen siempre.
 - [ ] Apagar → recoil/knockdown vuelven a la normalidad.
+
+**⚠️ Fix aplicado (bug de disparo)**: `setRecoilDelay(0)` causaba `0/0=NaN` en
+`SwipeStatePlayer.singleShootSpeed` (PZMath.java:392 `max(0.5,NaN)=NaN`) → la
+animación del disparo se congelaba → solo 1 tiro + pose de disparo clavada
+("semisentado") hasta soltar el botón y re-apuntar. **Fix**: `setRecoilDelay(1)`
+(mínimo no-cero) → `singleShootSpeed` sano y cadencia casi instantánea igual.
 
 **Riesgo / Mitigación**: bajo. El server nunca serializa recoil/knockdown
 (`WeaponHit` solo lleva daño/rango/fuerza/dirección). Indetectable en MP.
 
-**Commit**: `No Recoil v0.3.21: setRecoilDelay(0)+setCriticalChance(100)+setAimingTime(0)+alwaysKnockdown`
-**Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_123138.dll` · **Aprobado**: ⏳ pendiente de test en juego
+**Commit**: `Fix No Recoil v0.3.21: setRecoilDelay(1) en vez de 0 (evita NaN en singleShootSpeed)`
+**Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_125534.dll` · **Aprobado**: ⏳ pendiente de test en juego
 
 ---
 
