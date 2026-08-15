@@ -114,6 +114,9 @@ namespace KryptopzConfig {
         else if (key == "bShowNearbyZombiesList") bShowNearbyZombiesList = bv;
         else if (key == "bShowMapPlayersList") bShowMapPlayersList = bv;
         else if (key == "bShowMapPlayersAll") bShowMapPlayersAll = bv;
+        else if (key == "bShowAllOnMap") bShowAllOnMap = bv;
+        else if (key == "bRefreshViaRadio") bRefreshViaRadio = bv;
+        else if (key == "fMapPlayersCacheTTL") fMapPlayersCacheTTL = std::stof(value);
         else if (key == "bShowJNIDebug") bShowJNIDebug = bv;
 
         else if (key == "g_DevMode") g_DevMode = bv;
@@ -236,6 +239,9 @@ namespace KryptopzConfig {
         file << "bShowNearbyZombiesList=" << (bShowNearbyZombiesList ? "1" : "0") << "\n";
         file << "bShowMapPlayersList=" << (bShowMapPlayersList ? "1" : "0") << "\n";
         file << "bShowMapPlayersAll=" << (bShowMapPlayersAll ? "1" : "0") << "\n";
+        file << "bShowAllOnMap=" << (bShowAllOnMap ? "1" : "0") << "\n";
+        file << "bRefreshViaRadio=" << (bRefreshViaRadio ? "1" : "0") << "\n";
+        file << "fMapPlayersCacheTTL=" << fMapPlayersCacheTTL << "\n";
         file << "bShowJNIDebug=" << (bShowJNIDebug ? "1" : "0") << "\n";
 
         file << "\n[Developer]\n";

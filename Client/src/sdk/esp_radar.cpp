@@ -199,6 +199,24 @@ namespace ESPRadar {
             return;
         g_LastUpdate = now;
 
+        // Eviccion TTL del cache de ultima posicion de jugadores: las entradas cuyo
+        // lastSeen quedo atras mas de fMapPlayersCacheTTL se descartan (evita que un
+        // jugador desconectado quede "pegado" en el mapa M / HUD).
+        {
+            std::lock_guard<std::mutex> cacheLock(g_DataMutex);
+            if (!g_MapPlayerCache.empty( )) {
+                auto cutoff = now - std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                       std::chrono::duration<float>(fMapPlayersCacheTTL));
+                for (auto it = g_MapPlayerCache.begin( ); it != g_MapPlayerCache.end( );) {
+                    if (it->second.lastSeen < cutoff) {
+                        it = g_MapPlayerCache.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+        }
+
         JNIEnv* env = nullptr;
         bool attached = false;
 
@@ -778,16 +796,35 @@ namespace ESPRadar {
                                                         float dy = ply - py;
                                                         float dist = std::sqrt(dx * dx + dy * dy);
 
-                                                        if (bShowMapPlayersAll) {
+                                                        short oid = (pGetOnlineID != nullptr) ? (short)env->functions->CallShortMethod(env, pObj, pGetOnlineID) : 0;
+                                                        bool isInvisible = (pIsInvisible != nullptr) && env->CallBooleanMethod(pObj, pIsInvisible);
+                                                        bool isDisguised = (pIsDisguised != nullptr) && env->CallBooleanMethod(pObj, pIsDisguised);
+                                                        checkException("CallShort/CallBoolean (MapPlayersAll)");
+
+                                                        if (bShowMapPlayersAll || bShowAllOnMap) {
                                                             WorldMapPlayerData mp;
                                                             mp.name = playerName;
                                                             mp.x = plx;
                                                             mp.y = ply;
-                                                            mp.onlineID = (pGetOnlineID != nullptr) ? (short)env->functions->CallShortMethod(env, pObj, pGetOnlineID) : 0;
-                                                            mp.invisible = (pIsInvisible != nullptr) && env->CallBooleanMethod(pObj, pIsInvisible);
-                                                            mp.disguised = (pIsDisguised != nullptr) && env->CallBooleanMethod(pObj, pIsDisguised);
-                                                            checkException("CallShort/CallBoolean (MapPlayersAll)");
+                                                            mp.onlineID = oid;
+                                                            mp.invisible = isInvisible;
+                                                            mp.disguised = isDisguised;
                                                             mapPlayers.push_back(mp);
+                                                        }
+
+                                                        // Refrescar el cache de ultima posicion conocida (siempre, no solo con
+                                                        // los toggles de mapa activos): los jugadores lejanos sin sync MP salen de
+                                                        // IDToPlayerMap a los 5s, pero aqui guardamos la ultima posicion vista.
+                                                        if (oid != 0) {
+                                                            std::lock_guard<std::mutex> cacheLock(g_DataMutex);
+                                                            auto& entry = g_MapPlayerCache[oid];
+                                                            entry.name = playerName;
+                                                            entry.x = plx;
+                                                            entry.y = ply;
+                                                            entry.onlineID = oid;
+                                                            entry.invisible = isInvisible;
+                                                            entry.disguised = isDisguised;
+                                                            entry.lastSeen = now;
                                                         }
 
                                                         if (dist <= fESPMaxDistance) {
@@ -807,7 +844,7 @@ namespace ESPRadar {
                                                         env->DeleteLocalRef(pObj);
                                                     }
 
-                                                    if (bShowMapPlayersAll) {
+                                                    if (bShowMapPlayersAll || bShowAllOnMap) {
                                                         std::lock_guard<std::mutex> lock(g_DataMutex);
                                                         g_MapPlayers = std::move(mapPlayers);
                                                     }
@@ -828,7 +865,7 @@ namespace ESPRadar {
                         }
 
                         // Fetch Remote Player Positions from WorldMapRemotePlayers (used by UIWorldMap)
-                        if (!bShowMapPlayersAll) {
+                        if (!bShowMapPlayersAll && !bShowAllOnMap) {
                         jclass worldMapRemotePlayersClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayers");
                         if (!checkException("FindClass WorldMapRemotePlayers") && worldMapRemotePlayersClass != nullptr) {
                             jfieldID instanceField = env->GetStaticFieldID(worldMapRemotePlayersClass, "instance", "Lzombie/worldMap/WorldMapRemotePlayers;");
@@ -1207,6 +1244,12 @@ namespace ESPRadar {
 
         env->DeleteLocalRef(localPlayerObj);
         env->DeleteLocalRef(isoPlayerClass);
+
+        // Refresco de posiciones de lejanos via VoiceManagerData (SyncRadioData).
+        // Lee la lista estatica del sistema de radio/VOIP (indice = onlineId) que el
+        // server reenvia a todos, y actualiza g_MapPlayerCache para que el HUD y el
+        // mapa M reflejen posiciones en tiempo real (~3s) sin esperar el TTL.
+        ApplyRadioPositions(env);
 
         int zCount = 0;
         int pCount = 0;
@@ -1656,6 +1699,769 @@ namespace ESPRadar {
         env->DeleteLocalRef(instanceObj);
 
         s_wasOn = bFullBright;
+    }
+
+    // Show All On Map: inyecta TODOS los jugadores conectados (fuente IDToPlayerMap,
+    // sin censura de faccion ni limite de distancia) en WorldMapRemotePlayers.instance
+    // y fuerza mapRemotePlayerVisibility a ALL (4). Asi el mapa vanilla (tecla M,
+    // UIWorldMap.renderRemotePlayers) los dibuja con su proyeccion/render nativo.
+    // 100% client-side (posiciones ya presentes en IDToPlayerMap, escrituras en listas
+    // y opciones locales) => cero paquetes, sin Core.debug, indetectable en MP.
+    void ApplyWorldMapAllPlayers(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+
+        // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
+        if (!bShowAllOnMap && !s_wasOn)
+            return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
+        // Cache de refs globales (una sola vez).
+        static jclass s_worldMapRemotePlayersClass = nullptr;
+        static jclass s_worldMapRemotePlayerClass = nullptr;
+        static jclass s_serverOptionsClass = nullptr;
+        static jclass s_integerConfigOptionClass = nullptr;
+        static jfieldID s_instanceField = nullptr;
+        static jfieldID s_mapRemotePlayerVisibilityField = nullptr;
+        static jmethodID s_serverOptionsGetInstanceMethod = nullptr;
+        static jmethodID s_getOrCreatePlayerByIDMethod = nullptr;
+        static jmethodID s_setFullDataMethod = nullptr;
+        static jmethodID s_hasFullDataMethod = nullptr;
+        static jmethodID s_setPositionMethod = nullptr;
+        static jmethodID s_removePlayerByIDMethod = nullptr;
+        static jmethodID s_setValueMethod = nullptr;
+        static jmethodID s_getValueMethod = nullptr;
+        static std::vector<short> s_injectedIDs;
+        static int s_originalVisibility = 1;
+        static bool s_originalCaptured = false;
+
+        // Resolver clase WorldMapRemotePlayers.
+        if (s_worldMapRemotePlayersClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayers");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_worldMapRemotePlayersClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_instanceField == nullptr) {
+            s_instanceField = env->GetStaticFieldID(s_worldMapRemotePlayersClass, "instance", "Lzombie/worldMap/WorldMapRemotePlayers;");
+            if (env->ExceptionCheck( ) || s_instanceField == nullptr) {
+                env->ExceptionClear( );
+                s_instanceField = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_getOrCreatePlayerByIDMethod == nullptr) {
+            s_getOrCreatePlayerByIDMethod = env->GetMethodID(s_worldMapRemotePlayersClass, "getOrCreatePlayerByID", "(S)Lzombie/worldMap/WorldMapRemotePlayer;");
+            if (env->ExceptionCheck( ) || s_getOrCreatePlayerByIDMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getOrCreatePlayerByIDMethod = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_removePlayerByIDMethod == nullptr) {
+            s_removePlayerByIDMethod = env->GetMethodID(s_worldMapRemotePlayersClass, "removePlayerByID", "(S)V");
+            if (env->ExceptionCheck( ) || s_removePlayerByIDMethod == nullptr) {
+                env->ExceptionClear( );
+                s_removePlayerByIDMethod = nullptr;
+            }
+        }
+
+        if (s_worldMapRemotePlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayer");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_worldMapRemotePlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_setFullDataMethod == nullptr) {
+            s_setFullDataMethod = env->GetMethodID(s_worldMapRemotePlayerClass, "setFullData", "(SLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFZZZ)V");
+            if (env->ExceptionCheck( ) || s_setFullDataMethod == nullptr) {
+                env->ExceptionClear( );
+                s_setFullDataMethod = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_hasFullDataMethod == nullptr) {
+            s_hasFullDataMethod = env->GetMethodID(s_worldMapRemotePlayerClass, "hasFullData", "()Z");
+            if (env->ExceptionCheck( ) || s_hasFullDataMethod == nullptr) {
+                env->ExceptionClear( );
+                s_hasFullDataMethod = nullptr;
+            }
+        }
+
+        if (s_setPositionMethod == nullptr) {
+            s_setPositionMethod = env->GetMethodID(s_worldMapRemotePlayerClass, "setPosition", "(FF)V");
+            if (env->ExceptionCheck( ) || s_setPositionMethod == nullptr) {
+                env->ExceptionClear( );
+                s_setPositionMethod = nullptr;
+            }
+        }
+
+        // Resolver cadena ServerOptions.instance.mapRemotePlayerVisibility + setValue/getValue.
+        if (s_serverOptionsClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/network/ServerOptions");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_serverOptionsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_serverOptionsGetInstanceMethod == nullptr) {
+            s_serverOptionsGetInstanceMethod = env->GetStaticMethodID(s_serverOptionsClass, "getInstance", "()Lzombie/network/ServerOptions;");
+            if (env->ExceptionCheck( ) || s_serverOptionsGetInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_serverOptionsGetInstanceMethod = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_mapRemotePlayerVisibilityField == nullptr) {
+            s_mapRemotePlayerVisibilityField = env->GetFieldID(s_serverOptionsClass, "mapRemotePlayerVisibility", "Lzombie/network/ServerOptions$IntegerServerOption;");
+            if (env->ExceptionCheck( ) || s_mapRemotePlayerVisibilityField == nullptr) {
+                env->ExceptionClear( );
+                s_mapRemotePlayerVisibilityField = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_integerConfigOptionClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/config/IntegerConfigOption");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_integerConfigOptionClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_setValueMethod == nullptr) {
+            s_setValueMethod = env->GetMethodID(s_integerConfigOptionClass, "setValue", "(I)V");
+            if (env->ExceptionCheck( ) || s_setValueMethod == nullptr) {
+                env->ExceptionClear( );
+                s_setValueMethod = nullptr;
+            }
+        }
+
+        if (s_getValueMethod == nullptr) {
+            s_getValueMethod = env->GetMethodID(s_integerConfigOptionClass, "getValue", "()I");
+            if (env->ExceptionCheck( ) || s_getValueMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getValueMethod = nullptr;
+            }
+        }
+
+        jobject instanceObj = env->GetStaticObjectField(s_worldMapRemotePlayersClass, s_instanceField);
+        if (env->ExceptionCheck( ) || instanceObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        if (bShowAllOnMap) {
+            // Forzar ALL (4) cada frame en la copia cliente de la opcion (el server
+            // usa la suya; cambiar la copia local solo afloja el filtro de render).
+            jobject serverOptionsObj = env->CallStaticObjectMethod(s_serverOptionsClass, s_serverOptionsGetInstanceMethod);
+            if (!env->ExceptionCheck( ) && serverOptionsObj != nullptr) {
+                jobject visibilityOptionObj = env->GetObjectField(serverOptionsObj, s_mapRemotePlayerVisibilityField);
+                if (!env->ExceptionCheck( ) && visibilityOptionObj != nullptr) {
+                    if (!s_originalCaptured && s_getValueMethod != nullptr) {
+                        s_originalVisibility = env->CallIntMethod(visibilityOptionObj, s_getValueMethod);
+                        env->ExceptionClear( );
+                        s_originalCaptured = true;
+                    }
+                    if (s_setValueMethod != nullptr) {
+                        env->CallVoidMethod(visibilityOptionObj, s_setValueMethod, 4);
+                        env->ExceptionClear( );
+                    }
+                    env->DeleteLocalRef(visibilityOptionObj);
+                } else {
+                    env->ExceptionClear( );
+                }
+                env->DeleteLocalRef(serverOptionsObj);
+            } else {
+                env->ExceptionClear( );
+            }
+
+            // Snapshot del cache de ultima posicion conocida (todos los conectados,
+            // sin filtro, sobrevive a la purga de 5s del juego) bajo mutex.
+            std::vector<WorldMapPlayerData> mapPlayersCopy;
+            {
+                std::lock_guard<std::mutex> lock(g_DataMutex);
+                mapPlayersCopy.reserve(g_MapPlayerCache.size( ));
+                for (const auto& kv : g_MapPlayerCache) {
+                    const auto& e = kv.second;
+                    WorldMapPlayerData mp;
+                    mp.name = e.name;
+                    mp.x = e.x;
+                    mp.y = e.y;
+                    mp.onlineID = e.onlineID;
+                    mp.invisible = e.invisible;
+                    mp.disguised = e.disguised;
+                    mapPlayersCopy.push_back(mp);
+                }
+            }
+
+            // Inyectar/actualizar cada jugador.
+            std::vector<short> currentIDs;
+            currentIDs.reserve(mapPlayersCopy.size( ));
+            for (const auto& mp : mapPlayersCopy) {
+                if (mp.onlineID == 0)
+                    continue;
+                currentIDs.push_back(mp.onlineID);
+
+                jobject remotePlayerObj = env->CallObjectMethod(instanceObj, s_getOrCreatePlayerByIDMethod, mp.onlineID);
+                if (env->ExceptionCheck( ) || remotePlayerObj == nullptr) {
+                    env->ExceptionClear( );
+                    continue;
+                }
+
+                bool hasFullData = (s_hasFullDataMethod != nullptr) && env->CallBooleanMethod(remotePlayerObj, s_hasFullDataMethod) != 0;
+                env->ExceptionClear( );
+
+                if (!hasFullData && s_setFullDataMethod != nullptr) {
+                    jstring nameJStr = env->NewStringUTF(mp.name.empty( ) ? "?" : mp.name.c_str( ));
+                    jstring emptyJStr = env->NewStringUTF("");
+                    if (nameJStr != nullptr && emptyJStr != nullptr) {
+                        env->CallVoidMethod(
+                            remotePlayerObj, s_setFullDataMethod,
+                            (jshort)0, nameJStr, emptyJStr, emptyJStr, emptyJStr, (jint)0,
+                            mp.x, mp.y, (jboolean)0, (jboolean)(mp.disguised ? 1 : 0), (jboolean)1);
+                        env->ExceptionClear( );
+                    } else {
+                        env->ExceptionClear( );
+                    }
+                    env->DeleteLocalRef(nameJStr);
+                    env->DeleteLocalRef(emptyJStr);
+                } else if (s_setPositionMethod != nullptr) {
+                    // Ya tiene datos completos: solo refrescar la posicion.
+                    env->CallVoidMethod(remotePlayerObj, s_setPositionMethod, mp.x, mp.y);
+                    env->ExceptionClear( );
+                }
+
+                env->DeleteLocalRef(remotePlayerObj);
+            }
+
+            // Limpiar jugadores que ya no estan conectados (desconexion) y que
+            // nosotros inyectamos (los de faccion los limpia el propio juego).
+            for (size_t i = 0; i < s_injectedIDs.size( ); ) {
+                short id = s_injectedIDs[i];
+                bool stillPresent = false;
+                for (short cid : currentIDs) {
+                    if (cid == id) {
+                        stillPresent = true;
+                        break;
+                    }
+                }
+                if (!stillPresent && s_removePlayerByIDMethod != nullptr) {
+                    env->CallVoidMethod(instanceObj, s_removePlayerByIDMethod, id);
+                    env->ExceptionClear( );
+                    s_injectedIDs.erase(s_injectedIDs.begin( ) + i);
+                } else {
+                    ++i;
+                }
+            }
+            for (short cid : currentIDs) {
+                bool alreadyTracked = false;
+                for (short id : s_injectedIDs) {
+                    if (id == cid) {
+                        alreadyTracked = true;
+                        break;
+                    }
+                }
+                if (!alreadyTracked)
+                    s_injectedIDs.push_back(cid);
+            }
+
+            s_wasOn = true;
+        } else if (s_wasOn) {
+            // Transicion OFF: remover todos los jugadores que inyectamos y restaurar
+            // el valor original de mapRemotePlayerVisibility (para no dejar el mapa
+            // "aflojado" tras apagar el cheat).
+            for (short id : s_injectedIDs) {
+                if (s_removePlayerByIDMethod != nullptr) {
+                    env->CallVoidMethod(instanceObj, s_removePlayerByIDMethod, id);
+                    env->ExceptionClear( );
+                }
+            }
+            s_injectedIDs.clear( );
+
+            if (s_originalCaptured && s_setValueMethod != nullptr) {
+                jobject serverOptionsObj = env->CallStaticObjectMethod(s_serverOptionsClass, s_serverOptionsGetInstanceMethod);
+                if (!env->ExceptionCheck( ) && serverOptionsObj != nullptr) {
+                    jobject visibilityOptionObj = env->GetObjectField(serverOptionsObj, s_mapRemotePlayerVisibilityField);
+                    if (!env->ExceptionCheck( ) && visibilityOptionObj != nullptr) {
+                        env->CallVoidMethod(visibilityOptionObj, s_setValueMethod, s_originalVisibility);
+                        env->ExceptionClear( );
+                        env->DeleteLocalRef(visibilityOptionObj);
+                    } else {
+                        env->ExceptionClear( );
+                    }
+                    env->DeleteLocalRef(serverOptionsObj);
+                } else {
+                    env->ExceptionClear( );
+                }
+                s_originalCaptured = false;
+            }
+
+            s_wasOn = false;
+        }
+
+        env->DeleteLocalRef(instanceObj);
+    }
+
+    // Forza las capas de render del mapa vanilla (tecla M, UIWorldMap.renderer) para
+    // que los jugadores inyectados en WorldMapRemotePlayers se dibujen. El juego
+    // deja Players/RemotePlayers/PlayerNames en false por defecto y el server ajeno
+    // no las activa, asi que sin esto renderRemotePlayers() nunca los pinta.
+    // Se localiza el UIWorldMap activo iterando UIManager.getUI() (el mapa M se crea
+    // desde Lua y se agrega a esa lista) y via MainScreenState.instance.worldMap
+    // (fallback). En la transicion OFF se restauran las capas a false.
+    void ApplyWorldMapLayers(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+
+        // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
+        if (!bShowAllOnMap && !s_wasOn)
+            return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
+        // Cache de refs globales (una sola vez).
+        static jclass s_uiManagerClass = nullptr;
+        static jclass s_uiWorldMapClass = nullptr;
+        static jclass s_uiWorldMapV1Class = nullptr;
+        static jclass s_mainScreenStateClass = nullptr;
+        static jmethodID s_uiManagerGetUIMethod = nullptr;
+        static jmethodID s_uiWorldMapGetAPIv1Method = nullptr;
+        static jmethodID s_uiWorldMapV1SetBooleanMethod = nullptr;
+        static jmethodID s_uiListSizeMethod = nullptr;
+        static jmethodID s_uiListGetMethod = nullptr;
+        static jfieldID s_mainScreenStateInstanceField = nullptr;
+        static jfieldID s_mainScreenStateWorldMapField = nullptr;
+
+        if (s_uiManagerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/ui/UIManager");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_uiManagerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_uiManagerGetUIMethod == nullptr) {
+            s_uiManagerGetUIMethod = env->GetStaticMethodID(s_uiManagerClass, "getUI", "()Ljava/util/ArrayList;");
+            if (env->ExceptionCheck( ) || s_uiManagerGetUIMethod == nullptr) {
+                env->ExceptionClear( );
+                s_uiManagerGetUIMethod = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_uiWorldMapClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/worldMap/UIWorldMap");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_uiWorldMapClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_uiWorldMapGetAPIv1Method == nullptr) {
+            s_uiWorldMapGetAPIv1Method = env->GetMethodID(s_uiWorldMapClass, "getAPIv1", "()Lzombie/worldMap/UIWorldMapV1;");
+            if (env->ExceptionCheck( ) || s_uiWorldMapGetAPIv1Method == nullptr) {
+                env->ExceptionClear( );
+                s_uiWorldMapGetAPIv1Method = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_uiWorldMapV1Class == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/worldMap/UIWorldMapV1");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_uiWorldMapV1Class = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_uiWorldMapV1SetBooleanMethod == nullptr) {
+            s_uiWorldMapV1SetBooleanMethod = env->GetMethodID(s_uiWorldMapV1Class, "setBoolean", "(Ljava/lang/String;Z)V");
+            if (env->ExceptionCheck( ) || s_uiWorldMapV1SetBooleanMethod == nullptr) {
+                env->ExceptionClear( );
+                s_uiWorldMapV1SetBooleanMethod = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        // Para iterar UIManager.getUI() (ArrayList<UIElementInterface>).
+        if (s_uiListSizeMethod == nullptr) {
+            jclass listClass = FindClassSafe(env, "java/util/ArrayList");
+            if (listClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_uiListSizeMethod = env->GetMethodID(listClass, "size", "()I");
+            s_uiListGetMethod = env->GetMethodID(listClass, "get", "(I)Ljava/lang/Object;");
+            if (env->ExceptionCheck( ) || s_uiListSizeMethod == nullptr || s_uiListGetMethod == nullptr) {
+                env->ExceptionClear( );
+                s_uiListSizeMethod = nullptr;
+                s_uiListGetMethod = nullptr;
+                env->DeleteLocalRef(listClass);
+                s_wasOn = false;
+                return;
+            }
+            env->DeleteLocalRef(listClass);
+        }
+
+        if (s_mainScreenStateClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/gameStates/MainScreenState");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_mainScreenStateClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_mainScreenStateInstanceField == nullptr) {
+            s_mainScreenStateInstanceField = env->GetStaticFieldID(s_mainScreenStateClass, "instance", "Lzombie/gameStates/MainScreenState;");
+            if (env->ExceptionCheck( ) || s_mainScreenStateInstanceField == nullptr) {
+                env->ExceptionClear( );
+                s_mainScreenStateInstanceField = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_mainScreenStateWorldMapField == nullptr) {
+            s_mainScreenStateWorldMapField = env->GetFieldID(s_mainScreenStateClass, "worldMap", "Lzombie/worldMap/UIWorldMap;");
+            if (env->ExceptionCheck( ) || s_mainScreenStateWorldMapField == nullptr) {
+                env->ExceptionClear( );
+                s_mainScreenStateWorldMapField = nullptr;
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        jboolean want = bShowAllOnMap ? (jboolean)1 : (jboolean)0;
+
+        auto setLayerOnWorldMap = [&](jobject uiWorldMapObj) {
+            if (uiWorldMapObj == nullptr || s_uiWorldMapGetAPIv1Method == nullptr || s_uiWorldMapV1SetBooleanMethod == nullptr)
+                return;
+            jobject apiV1Obj = env->CallObjectMethod(uiWorldMapObj, s_uiWorldMapGetAPIv1Method);
+            if (env->ExceptionCheck( ) || apiV1Obj == nullptr) {
+                env->ExceptionClear( );
+                return;
+            }
+            const char* layers[] = {"Players", "RemotePlayers", "PlayerNames"};
+            for (const char* layer : layers) {
+                jstring layerJStr = env->NewStringUTF(layer);
+                if (layerJStr != nullptr) {
+                    env->CallVoidMethod(apiV1Obj, s_uiWorldMapV1SetBooleanMethod, layerJStr, want);
+                    env->ExceptionClear( );
+                    env->DeleteLocalRef(layerJStr);
+                }
+            }
+            env->DeleteLocalRef(apiV1Obj);
+        };
+
+        // 1) Iterar UIManager.getUI() buscando instancias UIWorldMap activas.
+        jobject uiListObj = env->CallStaticObjectMethod(s_uiManagerClass, s_uiManagerGetUIMethod);
+        if (!env->ExceptionCheck( ) && uiListObj != nullptr) {
+            jint uiCount = env->CallIntMethod(uiListObj, s_uiListSizeMethod);
+            env->ExceptionClear( );
+            for (jint i = 0; i < uiCount; ++i) {
+                jobject elemObj = env->CallObjectMethod(uiListObj, s_uiListGetMethod, i);
+                if (env->ExceptionCheck( ) || elemObj == nullptr) {
+                    env->ExceptionClear( );
+                    continue;
+                }
+                if (env->IsInstanceOf(elemObj, s_uiWorldMapClass)) {
+                    setLayerOnWorldMap(elemObj);
+                }
+                env->DeleteLocalRef(elemObj);
+            }
+            env->DeleteLocalRef(uiListObj);
+        } else {
+            env->ExceptionClear( );
+        }
+
+        // 2) Fallback: MainScreenState.instance.worldMap (asignado desde Lua).
+        jobject mainStateObj = env->GetStaticObjectField(s_mainScreenStateClass, s_mainScreenStateInstanceField);
+        if (!env->ExceptionCheck( ) && mainStateObj != nullptr) {
+            jobject worldMapObj = env->GetObjectField(mainStateObj, s_mainScreenStateWorldMapField);
+            if (!env->ExceptionCheck( ) && worldMapObj != nullptr) {
+                setLayerOnWorldMap(worldMapObj);
+                env->DeleteLocalRef(worldMapObj);
+            } else {
+                env->ExceptionClear( );
+            }
+            env->DeleteLocalRef(mainStateObj);
+        } else {
+            env->ExceptionClear( );
+        }
+
+        s_wasOn = bShowAllOnMap;
+    }
+
+    // Refresco de posiciones de lejanos via VoiceManagerData.data (SyncRadioData):
+    // cada cliente envia cada ~3s su posicion al server (UpdateChannelsRoaming, la
+    // entrada 0 del radioData es SIEMPRE su propia posicion) y el server la reenvia
+    // a TODOS los conectados sin filtrar por faccion ni relevancia (receiveSyncRadioData).
+    // En el receptor, la lista estatica VoiceManagerData.data (indice = onlineId)
+    // conserva esas posiciones. Solo lectura de datos ya presentes => indetectable.
+    // Se llama cada ciclo desde Update(); el cache g_MapPlayerCache alimenta el HUD
+    // y ApplyWorldMapAllPlayers, asi que los jugadores lejanos dejan de tener la
+    // posicion congelada (hasta el TTL) y se refrescan en tiempo real (~3s).
+    void ApplyRadioPositions(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        if (!bRefreshViaRadio)
+            return;
+
+        // Blindaje: libera todos los local refs de este frame al salir.
+        JNILocalFrameGuard frameGuard(env);
+
+        // Cache de refs globales (una sola vez).
+        static jclass s_vmdClass = nullptr;
+        static jclass s_radioDataClass = nullptr;
+        static jclass s_arrayListClass = nullptr;
+        static jfieldID s_dataField = nullptr;
+        static jfieldID s_radioDataField = nullptr;
+        static jfieldID s_xField = nullptr;
+        static jfieldID s_yField = nullptr;
+        static jmethodID s_listSizeMethod = nullptr;
+        static jmethodID s_listGetMethod = nullptr;
+        static jclass s_isoPlayerClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jmethodID s_getOnlineIDMethod = nullptr;
+
+        // Clase VoiceManagerData.
+        if (s_vmdClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/core/raknet/VoiceManagerData");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                return;
+            }
+            s_vmdClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        // Campo estatico data (ArrayList indexado por onlineId).
+        if (s_dataField == nullptr) {
+            s_dataField = env->GetStaticFieldID(s_vmdClass, "data", "Ljava/util/ArrayList;");
+            if (env->ExceptionCheck( ) || s_dataField == nullptr) {
+                env->ExceptionClear( );
+                return;
+            }
+        }
+
+        jobject dataListObj = env->GetStaticObjectField(s_vmdClass, s_dataField);
+        if (env->ExceptionCheck( ) || dataListObj == nullptr) {
+            env->ExceptionClear( );
+            return;
+        }
+
+        // ArrayList size/get.
+        if (s_arrayListClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "java/util/ArrayList");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(dataListObj);
+                return;
+            }
+            s_arrayListClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+        if (s_listSizeMethod == nullptr) {
+            s_listSizeMethod = env->GetMethodID(s_arrayListClass, "size", "()I");
+            if (env->ExceptionCheck( ) || s_listSizeMethod == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(dataListObj);
+                return;
+            }
+        }
+        if (s_listGetMethod == nullptr) {
+            s_listGetMethod = env->GetMethodID(s_arrayListClass, "get", "(I)Ljava/lang/Object;");
+            if (env->ExceptionCheck( ) || s_listGetMethod == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(dataListObj);
+                return;
+            }
+        }
+
+        // Campo de instancia radioData (ArrayList<RadioData>).
+        if (s_radioDataField == nullptr) {
+            s_radioDataField = env->GetFieldID(s_vmdClass, "radioData", "Ljava/util/ArrayList;");
+            if (env->ExceptionCheck( ) || s_radioDataField == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(dataListObj);
+                return;
+            }
+        }
+
+        // Clase RadioData (inner).
+        if (s_radioDataClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/core/raknet/VoiceManagerData$RadioData");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(dataListObj);
+                return;
+            }
+            s_radioDataClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        // Campos x/y (shorts).
+        if (s_xField == nullptr) {
+            s_xField = env->GetFieldID(s_radioDataClass, "x", "S");
+            if (env->ExceptionCheck( ) || s_xField == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(dataListObj);
+                return;
+            }
+        }
+        if (s_yField == nullptr) {
+            s_yField = env->GetFieldID(s_radioDataClass, "y", "S");
+            if (env->ExceptionCheck( ) || s_yField == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(dataListObj);
+                return;
+            }
+        }
+
+        // Online ID del jugador local para excluirlo del cache (no debe mostrarse a
+        // si mismo en el mapa M ni en el HUD de jugadores).
+        short localOnlineId = -1;
+        if (s_isoPlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+            } else {
+                s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+            }
+        }
+        if (s_getInstanceMethod == nullptr && s_isoPlayerClass != nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getInstanceMethod = nullptr;
+            }
+        }
+        if (s_getOnlineIDMethod == nullptr && s_isoPlayerClass != nullptr) {
+            s_getOnlineIDMethod = env->GetMethodID(s_isoPlayerClass, "getOnlineID", "()S");
+            if (env->ExceptionCheck( ) || s_getOnlineIDMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getOnlineIDMethod = nullptr;
+            }
+        }
+        if (s_getInstanceMethod != nullptr && s_getOnlineIDMethod != nullptr) {
+            jobject localPlayerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+            if (!env->ExceptionCheck( ) && localPlayerObj != nullptr) {
+                localOnlineId = env->functions->CallShortMethod(env, localPlayerObj, s_getOnlineIDMethod);
+                env->ExceptionClear( );
+                env->DeleteLocalRef(localPlayerObj);
+            } else {
+                env->ExceptionClear( );
+            }
+        }
+
+        auto now = std::chrono::steady_clock::now( );
+        jint count = env->CallIntMethod(dataListObj, s_listSizeMethod);
+        env->ExceptionClear( );
+
+        for (jint i = 0; i < count; ++i) {
+            // El indice i del ArrayList data == onlineId del jugador (VoiceManagerData.get()
+            // rellena hasta onlineId). Las entradas vacias (sin SyncRadioData recibido)
+            // tienen radioData.size() == 0 -> se descartan.
+            jobject vmdObj = env->CallObjectMethod(dataListObj, s_listGetMethod, i);
+            if (env->ExceptionCheck( ) || vmdObj == nullptr) {
+                env->ExceptionClear( );
+                continue;
+            }
+
+            jobject radioDataListObj = env->GetObjectField(vmdObj, s_radioDataField);
+            env->DeleteLocalRef(vmdObj);
+            if (env->ExceptionCheck( ) || radioDataListObj == nullptr) {
+                env->ExceptionClear( );
+                continue;
+            }
+
+            jint radioCount = env->CallIntMethod(radioDataListObj, s_listSizeMethod);
+            env->ExceptionClear( );
+
+            // La entrada 0 del radioData del emisor es su propia posicion
+            // (RadioData(GetMaxDistance(), player.getX(), player.getY())).
+            if (radioCount > 0) {
+                jobject rdObj = env->CallObjectMethod(radioDataListObj, s_listGetMethod, 0);
+                if (!env->ExceptionCheck( ) && rdObj != nullptr) {
+                    jshort rx = env->functions->GetShortField(env, rdObj, s_xField);
+                    jshort ry = env->functions->GetShortField(env, rdObj, s_yField);
+                    env->ExceptionClear( );
+
+                    short oid = (short)i;
+                    if (oid != localOnlineId && (rx != 0 || ry != 0)) {
+                        std::lock_guard<std::mutex> cacheLock(g_DataMutex);
+                        auto& entry = g_MapPlayerCache[oid];
+                        // Preservar nombre/invisible/disguised del scan IDToPlayerMap si existen.
+                        if (entry.name.empty( ))
+                            entry.name = "Player";
+                        entry.x = static_cast<float>(rx);
+                        entry.y = static_cast<float>(ry);
+                        entry.onlineID = oid;
+                        entry.lastSeen = now;
+                    }
+                    env->DeleteLocalRef(rdObj);
+                } else {
+                    env->ExceptionClear( );
+                }
+            }
+
+            env->DeleteLocalRef(radioDataListObj);
+        }
+
+        env->DeleteLocalRef(dataListObj);
     }
 
     // Max Zoom: amplia el tope de zoom del juego sobrescribiendo el array
@@ -3218,7 +4024,24 @@ namespace ESPRadar {
             localPosCopy = g_LocalPlayerPos;
             entitiesCopy = g_Entities;
             containerItemsCopy = g_ContainerItems;
-            mapPlayersCopy = g_MapPlayers;
+            // Con "Show Map Players ALL" / "Show All On Map" activos leemos el cache
+            // persistente (sobrevive a la purga de 5s del juego), no g_MapPlayers.
+            if (bShowMapPlayersAll || bShowAllOnMap) {
+                mapPlayersCopy.reserve(g_MapPlayerCache.size( ));
+                for (const auto& kv : g_MapPlayerCache) {
+                    const auto& e = kv.second;
+                    WorldMapPlayerData mp;
+                    mp.name = e.name;
+                    mp.x = e.x;
+                    mp.y = e.y;
+                    mp.onlineID = e.onlineID;
+                    mp.invisible = e.invisible;
+                    mp.disguised = e.disguised;
+                    mapPlayersCopy.push_back(mp);
+                }
+            } else {
+                mapPlayersCopy = g_MapPlayers;
+            }
         }
 
         ImGui::SetNextWindowPos(ImVec2(15.0f, 15.0f), ImGuiCond_FirstUseEver);

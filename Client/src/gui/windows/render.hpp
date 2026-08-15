@@ -38,6 +38,10 @@ inline void RenderRender( ) {
             ImGui::Checkbox("Show Nearby Players", &ESPRadar::bShowNearbyPlayersList);
             ImGui::Checkbox("Show Map Players (WorldMap)", &ESPRadar::bShowMapPlayersList);
             ImGui::Checkbox("Show Map Players ALL (sin faccion)", &ESPRadar::bShowMapPlayersAll);
+            ImGui::Checkbox("Show All On Map (mapa M)", &ESPRadar::bShowAllOnMap);
+            ImGui::Checkbox("Refresco Radio (~3s)", &ESPRadar::bRefreshViaRadio);
+            if (ESPRadar::bShowMapPlayersAll || ESPRadar::bShowAllOnMap)
+                ImGui::SliderFloat("Cache TTL (s)", &ESPRadar::fMapPlayersCacheTTL, 30.0f, 900.0f, "%.0fs");
             ImGui::Checkbox("Show Nearby Zombies", &ESPRadar::bShowNearbyZombiesList);
             ImGui::Checkbox("Show JNI Debug", &ESPRadar::bShowJNIDebug);
         }

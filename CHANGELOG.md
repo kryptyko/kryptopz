@@ -1,0 +1,270 @@
+# Kryptopz — Changelog / Plan de Implementación
+
+> Este documento es a la vez **plan de implementación** y **changelog**: registra
+> cada cambio propuesto y realizado. Cada feature se implementa **una a una**, se
+> prueba, se aprueba por el usuario y se commitea de forma atómica (se puede
+> revertir por separado). Tras cada fase se actualiza este archivo y la memoria
+> del vault.
+
+## Convenciones
+- **Flujo por fase**: implementar → compilar (MSBuild Release x64) → archivar DLL
+  (`archive_dll.bat`) → commit atómico → test en juego → aprobación del usuario.
+- **Revert**: `git revert <hash>` (si ya se commiteó) o `git checkout -- <archivo>`
+  (si no). La DLL archivada permite restaurar el build anterior con `Injector.exe`.
+- **Versión**: `version.hpp` → `KRYPTOPZ_VERSION_STRING`. Snapshot:
+  `Client\Build\Release\archive\KryptopzRelease_v{version}_{timestamp}.dll`.
+- **Memoria**: cada feature funcional relevante → nota individual en el vault
+  (`F:\memoria\memoria\`) + resumen/wikilink en `kryptopz_memoria.md`.
+
+---
+
+## Fases de la iteración actual: Features portadas de EtherMenu
+
+| Fase | Feature | Riesgo | Estado | Versión |
+|---|---|---|---|---|
+| 0 | Base limpia (commit mapa v0.3.18–20) | — | ⏳ pendiente | v0.3.20 |
+| 1 | Optimal Calories / Weight | Bajo | ⏳ pendiente | v0.3.21 |
+| 2 | No Recoil (incl. alwaysKnockdown) | Bajo | ⏳ pendiente | v0.3.21 |
+| 3 | Set Kills / Hours Survived | Bajo | ⏳ pendiente | v0.3.21 |
+| 4 | Unlimited Condition + AutoRepair | Medio | ⏳ pendiente | v0.3.21 |
+| 5 | Safe Teleport | Medio-Alto | ⏳ pendiente | v0.3.21 |
+| 6 | Extra Damage (cap 100) | Medio | ⏳ pendiente | v0.3.21 |
+
+Estados: ⏳ pendiente · 🔧 en curso · ✅ aprobado · ❌ revertido · ⚠️ con observaciones
+
+---
+
+## Fase 0 — Base limpia (commit del working tree del mapa)
+
+**Objetivo**: dejar el árbol de git limpio commitando las features del mapa
+(v0.3.18–v0.3.20) que quedaron sin commitear, para que cada feature nueva se
+pueda revertir de forma atómica.
+
+- [x] Verificar estado de git (`git status`) — cambios del mapa presentes.
+- [ ] Commit: `Map Players ALL + Cache TTL + Refresco Radio v0.3.20`
+- [ ] Verificar árbol limpio (`git status --short`).
+- [ ] Archivar DLL base (opcional): `archive_dll.bat ... '0.3.20'`.
+
+**Riesgo / Mitigación**: ninguno (solo limpieza). Si algo sale mal → `git reset --soft HEAD^` mantiene los cambios.
+
+**Commit**: — · **Snapshot**: — · **Aprobado**: ⏳
+
+---
+
+## Fase 1 — Optimal Calories / Weight
+
+**Objetivo**: mantener calorías y peso del jugador en valores óptimos
+(calorías 1200, peso 80) por frame, mismo patrón que No Bad Moodles.
+
+**Nuevas variables** (`esp_radar.hpp`):
+- `bOptimalCalories` (default `false`), `fOptimalCalories` (default `1200`)
+- `bOptimalWeight` (default `false`), `fOptimalWeight` (default `80`)
+
+**Métodos JNI** (verificados en `zombie/characters/BodyDamage/Nutrition.java`):
+- `IsoPlayer.getNutrition()` :6768 → `Nutrition.setCalories(F)V` :307 (clamp [-2200,3700])
+- `Nutrition.setWeight(D)V` :339 (clamp ≥35)
+
+**Archivos a tocar**:
+- [ ] `esp_radar.hpp` — vars + declaración `ApplyOptimalNutrition(JNIEnv*)`
+- [ ] `esp_radar.cpp` — implementación (cache global refs + early-exit + `JNILocalFrameGuard`); aplicar solo si el valor actual está fuera del objetivo
+- [ ] `hook_opengl.cpp` — llamada por frame (ambos bloques GetEnv/Attach)
+- [ ] `player.hpp` — 2 checkboxes + 2 sliders en Player
+- [ ] `config_store.hpp` — persistencia
+- [ ] `version.hpp` — v0.3.21
+
+**Checklist de prueba** (en juego):
+- [ ] Activar Optimal Calories → moodle de calorías se mantiene estable/óptimo.
+- [ ] Activar Optimal Weight → peso se estabiliza en 80.
+- [ ] Apagar → valores vuelven a fluctuar normalmente.
+- [ ] HUD debug (Ctrl+Shift+F9): sin excepciones JNI acumuladas.
+
+**Riesgo / Mitigación**: bajo. La nutrición la calcula el cliente; `SyncPlayerStatsPacket`
+es server→client admin-only (mismo patrón NoBadMoodles). Indetectable en MP.
+
+**Commit**: `Optimal Calories/Weight v0.3.21: setCalories(1200)+setWeight(80) por frame`
+**Snapshot**: — · **Aprobado**: ⏳
+
+---
+
+## Fase 2 — No Recoil (incl. alwaysKnockdown)
+
+**Objetivo**: eliminar el retroceso de las armas de fuego y maximizar la puntería.
+Incluye `setAlwaysKnockdown(true)` (decisión del usuario: siempre derriba).
+
+**Nuevas variables**:
+- `bNoRecoil` (default `false`)
+
+**Métodos JNI** (verificados en `zombie/inventory/types/HandWeapon.java`):
+- `getPrimaryHandItem()` (patrón `ApplyUnlimitedAmmo`) + `IsInstanceOf(HandWeapon)`
+- `setRecoilDelay(I)V` :1583 · `setCriticalChance(F)V` :1495
+- `setAimingTime(I)V` :1930 · `setAlwaysKnockdown(Z)V` :1394
+- Restauración OFF con getters: `getRecoilDelay()I` :1567, `getCriticalChance()F` :1499, `getAimingTime()I` :1926, `isAlwaysKnockdown()Z` :1386
+
+**Archivos a tocar**:
+- [ ] `esp_radar.hpp` — var + declaración `ApplyNoRecoil(JNIEnv*)`
+- [ ] `esp_radar.cpp` — implementación (cache global refs + transición ON/OFF)
+- [ ] `hook_opengl.cpp` — llamada por frame
+- [ ] `player.hpp` — checkbox
+- [ ] `config_store.hpp` — persistencia
+- [ ] `version.hpp` — v0.3.21
+
+**Checklist de prueba**:
+- [ ] Disparar con arma de fuego → sin retroceso, crosshair estable.
+- [ ] `setAlwaysKnockdown` → los zombis golpeados caen siempre.
+- [ ] Apagar → recoil/knockdown vuelven a la normalidad.
+
+**Riesgo / Mitigación**: bajo. El server nunca serializa recoil/knockdown
+(`WeaponHit` solo lleva daño/rango/fuerza/dirección). Indetectable en MP.
+
+**Commit**: `No Recoil v0.3.21: setRecoilDelay(0)+setCriticalChance(100)+setAimingTime(0)+alwaysKnockdown`
+**Snapshot**: — · **Aprobado**: ⏳
+
+---
+
+## Fase 3 — Set Kills / Hours Survived
+
+**Objetivo**: fijar el contador de zombis matados y las horas de supervivencia (one-shot).
+
+**Nuevas variables**:
+- One-shot: `bSetKillsPending` + `iKillsValue`; `bSetHoursPending` + `iHoursValue`
+
+**Métodos JNI**:
+- `IsoGameCharacter.setZombieKills(I)V` :3414
+- `IsoPlayer.setHoursSurvived(D)V` :7949
+
+**Archivos a tocar**:
+- [ ] `esp_radar.hpp` — vars + función one-shot
+- [ ] `esp_radar.cpp` — consumir flags en `Update()` (50ms)
+- [ ] `player.hpp` — 2 inputs numéricos + 2 botones
+- [ ] `config_store.hpp` — no persistente (one-shot)
+- [ ] `version.hpp` — v0.3.21
+
+**Checklist de prueba**:
+- [ ] Poner kills = 5000 → contador del HUD del juego cambia.
+- [ ] Poner horas = 24 → horas de supervivencia cambian.
+- [ ] En MP: documentar si el server lo pisa en el siguiente kill.
+
+**Riesgo / Mitigación**: bajo, pero en MP el contador de kills puede ser
+server-side → se sobrescribe con cada kill real. Solo SP 100% garantizado.
+
+**Commit**: `Set Kills/Hours v0.3.21: one-shot setZombieKills + setHoursSurvived`
+**Snapshot**: — · **Aprobado**: ⏳
+
+---
+
+## Fase 4 — Unlimited Condition + AutoRepair
+
+**Objetivo**: los ítems/armas nunca se rompen y se auto-reparan
+(condición máx, sin agujeros/sangre/suciedad/mojado/infección).
+
+**Nuevas variables**:
+- `bUnlimitedCondition` (default `false`), `bAutoRepairItems` (default `false`)
+
+**Métodos JNI** (verificados en `zombie/inventory/InventoryItem.java` y `ItemVisual.java`):
+- `InventoryItem.setCondition(I)V` :3020 · `getConditionMax()I` :2550 · `setHaveBeenRepaired(I)V` :3429
+- `setBroken(Z)V` :3479 · `setWet(Z)V` :3884 · `setInfected(Z)V` :4041
+- `getVisual()` :2330 → `ItemVisual.removeHole(I)V` :677 · `removeBlood()V` :697 · `removeDirt()V` :703
+
+**Archivos a tocar**:
+- [ ] `esp_radar.hpp` — vars + declaración `ApplyItemRepair(JNIEnv*)`
+- [ ] `esp_radar.cpp` — implementación con **throttling ~1s** (no por frame; iterar inventario es costoso, mismo patrón del escaneo de ítems)
+- [ ] `hook_opengl.cpp` — llamada por frame (la función hace throttle interno)
+- [ ] `player.hpp` — 2 checkboxes
+- [ ] `config_store.hpp` — persistencia
+- [ ] `version.hpp` — v0.3.21
+
+**Checklist de prueba**:
+- [ ] Condición de un arma/ítem nunca baja de máx.
+- [ ] Con AutoRepair: ítems rotos/sucios/sangrados se reparan solos.
+- [ ] Sin throttling visible: sin micro-freezes al abrir inventario.
+
+**Riesgo / Mitigación**: medio. El estado de ítems es mayormente client-side;
+`SyncItemFieldsPacket` ya se usa en UnlimitedAmmo. Indetectable en MP. El
+throttling evita el costo de iterar el inventario por frame.
+
+**Commit**: `Unlimited Condition + AutoRepair v0.3.21: items nunca se rompen + auto-reparacion`
+**Snapshot**: — · **Aprobado**: ⏳
+
+---
+
+## Fase 5 — Safe Teleport
+
+**Objetivo**: teletransportar al jugador local a (X, Y) en pasos de 1 tile,
+enviando `sendPlayer` por paso (evita el salto brusco que detecta el anticheat).
+
+**Nuevas variables**:
+- `fTeleportX`, `fTeleportY` (floats), `bTeleportRequested`
+
+**Métodos JNI** (verificados en `zombie/iso/IsoMovingObject.java` y `GameClient.java`):
+- `setX/setY/setZ(F)F` :481/:498/:515 · `setLastX/setLastY/setLastZ(F)F` :1399/:1408/:1417
+- `GameClient.instance` (static) → `sendPlayer(IsoPlayer)V` :1502 (solo si `GameClient.client`)
+- Algoritmo: copia de `safePlayerTeleport` (EtherLuaMethods.java:160)
+
+**Archivos a tocar**:
+- [ ] `esp_radar.hpp` — vars + declaración `DoSafeTeleport(JNIEnv*, float, float)`
+- [ ] `esp_radar.cpp` — implementación del bucle en pasos de 1 tile
+- [ ] `player.hpp` — 2 inputs X/Y + botón "Teleport"
+- [ ] `config_store.hpp` — no persistente (inputs opcionales)
+- [ ] `version.hpp` — v0.3.21
+
+**Checklist de prueba**:
+- [ ] SP: teleport a una coordenada lejana funciona y el mundo se carga.
+- [ ] El HUD de coordenadas refleja la nueva posición.
+- [ ] MP (si aplica): documentar si el server acepta el movimiento.
+
+**Riesgo / Mitigación**: medio-alto (el mayor de la iteración). Los pasos de 1
+tile + `sendPlayer` replican el truco anti-salto de EtherMenu; riesgo residual de
+admin humano al atravesar paredes. SP 100% seguro.
+
+**Commit**: `Safe Teleport v0.3.21: teleport en pasos de 1 tile + sendPlayer (anti-salto)`
+**Snapshot**: — · **Aprobado**: ⏳
+
+---
+
+## Fase 6 — Extra Damage (cap 100)
+
+**Objetivo**: amplificar el daño del arma en mano con un multiplicador, capado a
+**100** para no disparar el anticheat del servidor (`daño ≤ 100`).
+
+**Nuevas variables**:
+- `bExtraDamage` (default `false`), `fExtraDamageMultiplier` (default `10`, rango 1–100)
+
+**Métodos JNI** (verificados en `HandWeapon.java`):
+- Getters: `getMaxDamage()F` :924, `getMinDamage()F` :1010, `getMaxRange()F` :961,
+  `getMinRange()F` :1040, `getHitChance()I` :1543, `getCriticalDamageMultiplier()F` :2248, `getExtraDamage()F` :2196
+- Setters: `setMaxDamage(F)V` :939, `setMinDamage(F)V` :1018, `setMaxRange(F)V` :973,
+  `setMinRange(F)V` :1048, `setHitChance(I)V` :1547, `setCriticalDamageMultiplier(F)V` :2252, `setExtraDamage(F)V` :2200
+
+**Archivos a tocar**:
+- [ ] `esp_radar.hpp` — vars + declaración `ApplyExtraDamage(JNIEnv*)`
+- [ ] `esp_radar.cpp` — implementación (guardar originales en `unordered_map<string,float[]>`; aplicar `min(base*mult, 100)`; transición OFF restaura — patrón `resetWeaponsStats` de EtherAPI)
+- [ ] `hook_opengl.cpp` — llamada por frame
+- [ ] `player.hpp` — checkbox + slider
+- [ ] `config_store.hpp` — persistencia
+- [ ] `version.hpp` — v0.3.21
+
+**Checklist de prueba**:
+- [ ] Daño con multiplicador 10x visiblemente mayor (pero ≤100).
+- [ ] Con cap: un arma de daño base alto no supera 100.
+- [ ] Apagar → stats del arma restauradas (verificar en tooltip del ítem).
+
+**Riesgo / Mitigación**: medio (crítico). El server valida `daño ≤ 100` (memoria
+§16) → el cap evita el kick. Mods con daño base alto no reciben boost (documentado).
+
+**Commit**: `Extra Damage capped v0.3.21: multiplicador 1-100 con cap 100 (anti-kick)`
+**Snapshot**: — · **Aprobado**: ⏳
+
+---
+
+## Bitácora de aprobaciones
+
+| Fecha | Fase | Resultado | Snapshot | Commit |
+|---|---|---|---|---|
+| — | — | — | — | — |
+
+---
+
+## Cambios futuros (propuestos, no empezados)
+
+> Los cambios que se vayan proponiendo se agregan aquí como secciones numeradas,
+> se implementan una a una y al aprobarse pasan a las fases completadas arriba.

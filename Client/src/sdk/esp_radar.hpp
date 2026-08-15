@@ -3,6 +3,7 @@
 #include <Windows.h>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <jni.h>
 #include <mutex>
 #include <string>
@@ -49,6 +50,20 @@ struct WorldMapPlayerData {
     short onlineID = 0;
     bool invisible = false;
     bool disguised = false;
+};
+
+// Cache persistente de ultima posicion conocida de los jugadores conectados.
+// El juego purga WorldMapRemotePlayers/IDToPlayerMap a los 5s para los que no
+// reciben sync (relevancia MP), asi que guardamos aqui la ultima posicion y la
+// re-inyectamos en el mapa M hasta que expire el TTL (fMapPlayersCacheTTL).
+struct MapPlayerCacheEntry {
+    std::string name;
+    float x = 0.0f;
+    float y = 0.0f;
+    short onlineID = 0;
+    bool invisible = false;
+    bool disguised = false;
+    std::chrono::steady_clock::time_point lastSeen;
 };
 
 struct JNIDebugStatus {
@@ -210,7 +225,21 @@ namespace ESPRadar {
     inline bool bShowNearbyZombiesList = true;
     inline bool bShowMapPlayersList = true;
     inline bool bShowMapPlayersAll = false;
+    inline bool bShowAllOnMap = false;
     inline bool bShowJNIDebug = true;
+
+    // Cache de ultima posicion conocida (MapPlayerCacheEntry) + TTL de eviccion
+    // en segundos. Los jugadores lejanos sin sync MP desaparecen de las listas del
+    // juego a los 5s; este cache los conserva hasta que expire el TTL.
+    inline std::unordered_map<short, MapPlayerCacheEntry> g_MapPlayerCache;
+    inline float fMapPlayersCacheTTL = 30.0f;
+
+    // Refresco de posiciones via VoiceManagerData (SyncRadioData, v0.3.20):
+    // cada cliente envia al server su posicion cada ~3s (UpdateChannelsRoaming) y el
+    // server la reenvia a TODOS sin filtro de faccion/relevancia. Se lee la lista
+    // estatica VoiceManagerData.data (indice = onlineId) para refrescar el cache de
+    // posiciones de lejanos en tiempo real. Solo lectura => indetectable en MP.
+    inline bool bRefreshViaRadio = true;
 
     // Radar orientation & on-screen compass
     inline bool bRadarIsometric = false;
@@ -242,4 +271,7 @@ namespace ESPRadar {
      void ApplyRemotePlayerGlow(JNIEnv* env);
      void ApplyAlwaysDay(JNIEnv* env);
      void ApplyFullBright(JNIEnv* env);
+     void ApplyWorldMapAllPlayers(JNIEnv* env);
+     void ApplyWorldMapLayers(JNIEnv* env);
+     void ApplyRadioPositions(JNIEnv* env);
 } // namespace ESPRadar

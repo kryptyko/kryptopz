@@ -106,6 +106,41 @@ Checkbox **"Show Map Players ALL (sin faccion)"** (`ESPRadar::bShowMapPlayersAll
 - Con el toggle ON se saltea el bloque `WorldMapRemotePlayers` (para no pisar `g_MapPlayers` con datos censurados); el título del HUD cambia a `Map Players (AllConnected)`.
 - Solo lectura de datos del cliente → cero detección automática.
 
+### Show All On Map (vana el mapa M, v0.3.18)
+
+Checkbox **"Show All On Map (mapa M)"** (`ESPRadar::bShowAllOnMap`, default `false`, persistido) en Visuals & Radar (DevMode): hace que el **mapa vanilla del juego (tecla M, `UIWorldMap`)** dibuje a TODOS los conectados (sin censura de facción ni distancia) reutilizando la proyección/render nativos del mapa.
+
+- `ApplyWorldMapAllPlayers(JNIEnv*)` por frame en `hkWglSwapBuffers` (patrón Vision360/MaxZoom) inyecta cada jugador de `g_MapPlayers` (fuente `IDToPlayerMap`) en `WorldMapRemotePlayers.instance` vía `getOrCreatePlayerByID` + `setFullData(0, name, "", "", "", 0, x, y, invisible=false, disguised, seesInvisiblePlayers=true)`; si ya tiene `hasFullData()` solo refresca con `setPosition(x,y)`.
+- **⚠️ Fix v0.3.18 (bug firma JNI)**: `setFullData` estaba resuelto con firma errónea `(SS...)` (dos shorts) → `GetMethodID` lanzaba `NoSuchMethodError` → `s_setFullDataMethod=nullptr` → los inyectados quedaban con `hasFullData=false` → `UIWorldMap.shouldShowRemotePlayer` los descartaba → **solo se veían los de tu facción**. Firma real: `(SLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFZZZ)V` (un solo `S` short). Corregida en esp_radar.cpp:1751, snapshot `KryptopzRelease.dll_v0.3.18_20260814_160641.dll`.
+- Fuerza `ServerOptions.instance.mapRemotePlayerVisibility.setValue(4)` (ALL) en la copia **cliente** → `shouldShowRemotePlayer` pasa con `cansee=true`; el server usa su propia opción (no se altera nada en red).
+- Gate de escaneo ampliado: `g_MapPlayers` se llena sin filtro también con `bShowAllOnMap`; el bloque censurado `WorldMapRemotePlayers` se saltea si cualquiera de los dos está ON.
+- Cleanup: rastrea IDs inyectados; en OFF remueve con `removePlayerByID` y restaura el valor original de `mapRemotePlayerVisibility`. 100% client-side, cero paquetes, sin `Core.debug`.
+
+### Cache persistente + forzar capas del mapa M (v0.3.19)
+
+Fix para **server ajeno** (no se puede cambiar `MapRemotePlayerVisibility`; queda NONE → ni tu facción llega al mapa). Síntomas reportados: HUD mostraba jugadores ~5s al entrar y luego los perdía; mapa M nunca dibujaba nada.
+
+**Causas raíz**: (1) `timeoutRemotePlayers()` purga a los 5s de `WorldMapRemotePlayers.instance`/`positions`/**`IDToPlayerMap`** a los que no reciben sync MP (relevance filter PlayerPacket.java:179-185); la entrada breve al conectar viene solo de `ConnectedPacket` (posición inicial congelada). (2) **Gate de render**: `UIWorldMap.renderRemotePlayers()` exige `renderer.getBoolean("Players")` **y** `"RemotePlayers"`, ambos default **false** (WorldMapRenderer.java:150-153) → aunque se inyecte data, no se dibuja.
+
+**Solución (2 piezas)**:
+- **Cache C++** `g_MapPlayerCache` (`unordered_map<short, MapPlayerCacheEntry>`) con `lastSeen` + TTL configurable (`fMapPlayersCacheTTL`, default 300s, slider DevMode). Se refresca **siempre** en el scan `IDToPlayerMap`; evicción TTL al inicio de `Update()`; `ApplyWorldMapAllPlayers` y el HUD ahora hacen snapshot del cache (no de `g_MapPlayers`) → los dots sobreviven a la purga de 5s y el HUD deja de parpadear.
+- **`ApplyWorldMapLayers(JNIEnv*)`** (hook por frame en `hkWglSwapBuffers`): localiza el mapa M activo iterando `UIManager.getUI()` (`IsInstanceOf(UIWorldMap)`) + fallback `MainScreenState.instance.worldMap`, y fuerza `setBoolean("Players"/"RemotePlayers"/"PlayerNames", true)` vía `getAPIv1()`; en OFF restaura false.
+
+Riesgo residual aceptado: no-facción lejanos quedan con la posición congelada del último sync (imposible client-side recibir updates del server ajeno); TTL evita fantasmas. Snapshot `KryptopzRelease.dll_v0.3.19_20260814_170135.dll`. Test pendiente: activar toggle y confirmar que el mapa M muestra a todos + sobreviven a los 5s.
+
+### Refresco de posiciones de lejanos vía VoiceManagerData/SyncRadioData (v0.3.20)
+
+**Problema v0.3.19**: los no-facción lejanos quedaban con la posición congelada (solo snapshot inicial de `ConnectedPacket`). **Mecanismo encontrado**: el sistema de **radio/VOIP** difunde la posición de cada jugador a TODOS sin censura.
+
+- **Emisor**: `VoiceManager.UpdateChannelsRoaming()` cada **3010ms** (GameClient.java:195/430); la entrada 0 del `radioData` es SIEMPRE la propia posición (VoiceManager.java:833).
+- **Server**: `receiveSyncRadioData` reenvía el paquete a todos los conectados sin filtro de facción/relevancia (GameServer.java:3240-3249), anteponiendo `onlineId`.
+- **Receptor**: `receiveSyncRadioData` guarda en `VoiceManagerData.data[onlineId].radioData` (GameClient.java:1407). Sin gates de `voiceEnable`.
+- **C++**: `ApplyRadioPositions(JNIEnv*)` (esp_radar.cpp, patrón ApplyVision360, cache global refs) lee `VoiceManagerData.data` (índice = onlineId), toma `radioData.get(0)` (entrada 0 = posición del emisor, campos `x`/`y` `S`), excluye el jugador local y refresca `g_MapPlayerCache` (x/y + `lastSeen`). Se llama desde `Update()`.
+- **TTL default 300 → 30s**: con refresco cada ~3s basta para purgar desconectados sin riesgo.
+- Toggle **"Refresco Radio (~3s)"** (`bRefreshViaRadio`, default `true`, persistido) en Visuals & Radar (DevMode).
+- **Limitaciones**: precisión de tile (shorts), solo 2D. **Seguridad**: solo lectura de una lista que el cliente ya recibe → indetectable.
+- Snapshot `KryptopzRelease.dll_v0.3.20_20260814_183800.dll`. Test pendiente: jugador lejano moviéndose debe refrescarse en mapa M/HUD cada ~3s.
+
 > 📌 Detalle técnico completo en el vault → [[Debug_Coordenadas_Jugadores_WorldMap]]
 
 ---
@@ -762,3 +797,28 @@ Checkbox **"Full Bright"** en la pestaña **Render** (`render.hpp`, junto a "Vis
 **Vía válida** (la que usa el proyecto): **no** tocar `Core.debug`; emular cada opción debug-only escribiendo `BooleanDebugOption.defaultValue` (Full Bright, Always Hit) → bit 2048 nunca se serializa → indetectable.
 
 > 📌 Detalle técnico completo en el vault → [[Debug_Mode_MP_Kryptopz]]
+
+---
+
+## 29. EtherMenu Lite v1.0.5 — Cheat Menu PZ Build 42 (análisis externo)
+
+Se analizó el cheat menu **EtherMenu Lite v1.0.5** (`F:\CODE\ethermenu\ethermenu\`, fuente abierta de unknowncheats.me) para **Project Zomboid Build 42**. A diferencia de Kryptopz (DLL C++ + JNI + ImGui), EtherMenu es **100% JVM/Lua**: corre dentro del proceso Java del juego vía **Kahlua** (Lua embebido) + **ASM 9.9.1** (inyección de bytecode) + reflection. Build Gradle 8.14.2 / JDK 25, jar `EtherMenu-1.0.5-lite.jar`.
+
+### Mecanismos clave
+1. **API Java→Lua**: `EtherLuaMethods` expone ~100 funciones globales (`@LuaMethod global=true`) por Kahlua con nombres **ofuscados y rotados cada 10s** (`SafeAPI`) + tabla global virtual con stubs (`ProtectionManagerX`) → anti-scan de `_G`.
+2. **Hooks de bytecode (ASM)**: métodos estáticos `interceptStatSet` / `interceptNutritionSetCalories/Weight` / `interceptSetOverallBodyHealth` / `interceptSetHealth` inyectados en `Stats.set`, `Nutrition.*` y `BodyDamage.setOverallBodyHealth` → sobrescriben los stats **antes** de que el juego los aplique (incluso updates server-autoritativos). Es el patrón "anti-reset por server" de EtherMenu (conceptualmente análogo al re-write de Kryptopz cada 50ms, pero a nivel bytecode del proceso).
+3. **God mode stealth**: `IsoPlayer.setAvoidDamage(true)` (one-shot por tick, no serializado).
+4. **Zombies don't attack**: `SystemDisabler.zombiesDontAttack` (mismo flag que usa Kryptopz en [[Zombies_Dont_Attack_Kryptopz]]).
+5. **Bypass debug MP**: `Core.debug = ingame && bypass && (!AC12 && server || coop || !server)` → **SÍ toca `Core.debug`** (a diferencia de Kryptopz, que nunca lo hace → ver [[Debug_Mode_MP_Kryptopz]]). Detectable por el bit 2048 si AntiCheatProtectionType12 está activo.
+6. **Safe teleport**: `safePlayerTeleport(x,y)` mueve en pasos de 1 tile + `sendPlayer` por paso → evade el anticheat de distancia.
+7. **Filtro de paquetes**: `EventProtector.filterIncomingPackets()` elimina de `incomingNetData` los paquetes `Validate`/`PlayerConnect`/`Login`/`PlayerUpdateReliable`; simula el protocolo "EtherHammerX" (join/heartbeat/key_rotation) por `PlayerUpdateReliable`.
+8. **LuaCompiler blocklist**: bloquea compilación de mods que contengan `logExploit`, `LogExtender`, `ISLogSystem`, `PARP`, `Bikinitools`, `AVCS`, `BTSE`, `AntiCheat`, `ISPerkLog`, `KickPlayer`, `banPlayer`, etc. (anti-detector de loggers).
+
+### UI (Lua ISPanel)
+Menú por tecla **Insert** con 6 tabs (Info, Character, PlayerEditor, Visuals, Map, Settings), ~38 checkboxes de cheats, editor de skills/traits/XP, creador de ítems, menú médico, menú de mecánica de vehículos, mapa `ISWorldMap` con teleport y mini-mapa flotante, admin panel (con checks de `getAccessLevel()` comentados → disponible sin ser admin) y debug menu (con check `getDebug()` comentado → abre sin debug). Traducciones EN/ES/RU. Config en `EtherMenu/config/<name>.properties`.
+
+### Notas
+- El source entregado **no compila**: faltan `lib/`, `EtherMenu.Main`, `EtherMenu.utils.*`, `annotations.*`, `states.*`, `LicenseManager`, `GameClientWrapper` (la edición Lite loguea `NoClassDefFoundError → "Running in Lite edition"`).
+- Muchas features marcan **"Logged BikiniTools" / "Type 12 / Type 8"** → requieren AntiCheat 8/12 desactivado; EtherMenu es menos "stealth" que Kryptopz.
+
+> 📌 Detalle técnico completo en el vault → [[EtherMenu_Lite_PZ_Analisis]]
