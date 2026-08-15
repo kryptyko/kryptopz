@@ -3412,6 +3412,265 @@ namespace ESPRadar {
         s_wasOn = bUnlimitedAmmo;
     }
 
+    // No Recoil (SP + MP): elimina el retroceso de las armas de fuego y maximiza
+    // la punteria del arma en mano: setRecoilDelay(0) + setCriticalChance(100) +
+    // setAimingTime(0) + setAlwaysKnockdown(true). Se re-aplica cada frame porque el
+    // juego re-lee las stats del arma en cada disparo y el arma en mano puede cambiar.
+    // Indetectable: el server nunca serializa recoil/criticalChance/knockdown
+    // (WeaponHit solo lleva damage/range/hitForce/dir). La transicion OFF restaura
+    // los valores originales cacheados por fullType del arma.
+    void ApplyNoRecoil(JNIEnv* env) {
+        static bool s_wasOn = false;
+        if (!bNoRecoil && !s_wasOn)
+            return;
+
+        JNILocalFrameGuard frameGuard(env);
+
+        static jclass s_isoPlayerClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jmethodID s_getPrimaryHandItemMethod = nullptr;
+        static jclass s_handWeaponClass = nullptr;
+        static jmethodID s_setRecoilDelayMethod = nullptr;
+        static jmethodID s_getRecoilDelayMethod = nullptr;
+        static jmethodID s_setCriticalChanceMethod = nullptr;
+        static jmethodID s_getCriticalChanceMethod = nullptr;
+        static jmethodID s_setAimingTimeMethod = nullptr;
+        static jmethodID s_getAimingTimeMethod = nullptr;
+        static jmethodID s_setAlwaysKnockdownMethod = nullptr;
+        static jmethodID s_isAlwaysKnockdownMethod = nullptr;
+        static jmethodID s_getFullTypeMethod = nullptr;
+
+        struct WeaponStatsOriginal {
+            jint recoilDelay;
+            jfloat criticalChance;
+            jint aimingTime;
+            jboolean alwaysKnockdown;
+        };
+        static std::unordered_map<std::string, WeaponStatsOriginal> s_originals;
+        static jobject s_lastWeaponGlobal = nullptr;
+        static std::string s_lastWeaponKey = "";
+
+        if (s_isoPlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getInstanceMethod == nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        if (s_getPrimaryHandItemMethod == nullptr) {
+            jclass charClass = FindClassSafe(env, "zombie/characters/IsoGameCharacter");
+            if (charClass == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+            s_getPrimaryHandItemMethod = env->GetMethodID(charClass, "getPrimaryHandItem", "()Lzombie/inventory/InventoryItem;");
+            env->DeleteLocalRef(charClass);
+            if (env->ExceptionCheck( ) || s_getPrimaryHandItemMethod == nullptr) {
+                env->ExceptionClear( );
+                s_wasOn = false;
+                return;
+            }
+        }
+
+        // Restaura las stats originales de una instancia de arma desde el cache.
+        auto restoreWeapon = [&](jobject weaponObj, const std::string& key) {
+            auto it = s_originals.find(key);
+            if (it == s_originals.end( ) || weaponObj == nullptr)
+                return;
+            const WeaponStatsOriginal& orig = it->second;
+            if (s_setRecoilDelayMethod != nullptr) {
+                env->CallVoidMethod(weaponObj, s_setRecoilDelayMethod, orig.recoilDelay);
+                env->ExceptionClear( );
+            }
+            if (s_setCriticalChanceMethod != nullptr) {
+                env->CallVoidMethod(weaponObj, s_setCriticalChanceMethod, orig.criticalChance);
+                env->ExceptionClear( );
+            }
+            if (s_setAimingTimeMethod != nullptr) {
+                env->CallVoidMethod(weaponObj, s_setAimingTimeMethod, orig.aimingTime);
+                env->ExceptionClear( );
+            }
+            if (s_setAlwaysKnockdownMethod != nullptr) {
+                env->CallVoidMethod(weaponObj, s_setAlwaysKnockdownMethod, orig.alwaysKnockdown);
+                env->ExceptionClear( );
+            }
+        };
+
+        // Transicion OFF: restaurar el arma en mano actual y la ultima tocada.
+        if (!bNoRecoil && s_wasOn) {
+            jobject playerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+            if (!env->ExceptionCheck( ) && playerObj != nullptr) {
+                jobject weaponObj = env->CallObjectMethod(playerObj, s_getPrimaryHandItemMethod);
+                if (!env->ExceptionCheck( )) {
+                    if (weaponObj != nullptr) {
+                        std::string curKey = "";
+                        if (s_getFullTypeMethod != nullptr) {
+                            jstring ftStr = (jstring)env->CallObjectMethod(weaponObj, s_getFullTypeMethod);
+                            if (!env->ExceptionCheck( ) && ftStr != nullptr) {
+                                const char* cFt = env->GetStringUTFChars(ftStr, nullptr);
+                                if (cFt != nullptr) {
+                                    curKey = cFt;
+                                    env->ReleaseStringUTFChars(ftStr, cFt);
+                                }
+                                env->DeleteLocalRef(ftStr);
+                            } else {
+                                env->ExceptionClear( );
+                            }
+                        }
+                        restoreWeapon(weaponObj, curKey);
+                        env->DeleteLocalRef(weaponObj);
+                    } else {
+                        env->ExceptionClear( );
+                    }
+                } else {
+                    env->ExceptionClear( );
+                }
+                env->DeleteLocalRef(playerObj);
+            } else {
+                env->ExceptionClear( );
+            }
+            if (s_lastWeaponGlobal != nullptr) {
+                restoreWeapon(s_lastWeaponGlobal, s_lastWeaponKey);
+                env->DeleteGlobalRef(s_lastWeaponGlobal);
+                s_lastWeaponGlobal = nullptr;
+            }
+            s_lastWeaponKey = "";
+            s_originals.clear( );
+            s_wasOn = false;
+        }
+
+        if (!bNoRecoil)
+            return;
+
+        jobject playerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck( ) || playerObj == nullptr) {
+            env->ExceptionClear( );
+            s_wasOn = false;
+            return;
+        }
+
+        jobject weaponObj = env->CallObjectMethod(playerObj, s_getPrimaryHandItemMethod);
+        if (env->ExceptionCheck( ) || weaponObj == nullptr) {
+            env->ExceptionClear( );
+            env->DeleteLocalRef(playerObj);
+            s_wasOn = false;
+            return;
+        }
+
+        if (s_handWeaponClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/inventory/types/HandWeapon");
+            if (localClass != nullptr) {
+                s_handWeaponClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+            } else {
+                env->ExceptionClear( );
+            }
+        }
+
+        if (s_handWeaponClass == nullptr || !env->IsInstanceOf(weaponObj, s_handWeaponClass)) {
+            env->DeleteLocalRef(weaponObj);
+            env->DeleteLocalRef(playerObj);
+            s_wasOn = false;
+            return;
+        }
+
+        // Resolver methodIDs una sola vez (sobre la clase HandWeapon).
+        if (s_setRecoilDelayMethod == nullptr) {
+            s_setRecoilDelayMethod = env->GetMethodID(s_handWeaponClass, "setRecoilDelay", "(I)V");
+            s_getRecoilDelayMethod = env->GetMethodID(s_handWeaponClass, "getRecoilDelay", "()I");
+            s_setCriticalChanceMethod = env->GetMethodID(s_handWeaponClass, "setCriticalChance", "(F)V");
+            s_getCriticalChanceMethod = env->GetMethodID(s_handWeaponClass, "getCriticalChance", "()F");
+            s_setAimingTimeMethod = env->GetMethodID(s_handWeaponClass, "setAimingTime", "(I)V");
+            s_getAimingTimeMethod = env->GetMethodID(s_handWeaponClass, "getAimingTime", "()I");
+            s_setAlwaysKnockdownMethod = env->GetMethodID(s_handWeaponClass, "setAlwaysKnockdown", "(Z)V");
+            s_isAlwaysKnockdownMethod = env->GetMethodID(s_handWeaponClass, "isAlwaysKnockdown", "()Z");
+            s_getFullTypeMethod = env->GetMethodID(s_handWeaponClass, "getFullType", "()Ljava/lang/String;");
+            env->ExceptionClear( );
+        }
+        if (s_setRecoilDelayMethod == nullptr || s_setCriticalChanceMethod == nullptr
+            || s_setAimingTimeMethod == nullptr || s_setAlwaysKnockdownMethod == nullptr) {
+            env->DeleteLocalRef(weaponObj);
+            env->DeleteLocalRef(playerObj);
+            s_wasOn = false;
+            return;
+        }
+
+        // Clave del cache: fullType del arma (p.ej. Base.Pistol).
+        std::string weaponKey = "";
+        if (s_getFullTypeMethod != nullptr) {
+            jstring ftStr = (jstring)env->CallObjectMethod(weaponObj, s_getFullTypeMethod);
+            if (!env->ExceptionCheck( ) && ftStr != nullptr) {
+                const char* cFt = env->GetStringUTFChars(ftStr, nullptr);
+                if (cFt != nullptr) {
+                    weaponKey = cFt;
+                    env->ReleaseStringUTFChars(ftStr, cFt);
+                }
+                env->DeleteLocalRef(ftStr);
+            } else {
+                env->ExceptionClear( );
+            }
+        }
+
+        // Si el jugador cambio de arma, restaurar la anterior antes de cachear la nueva.
+        if (s_lastWeaponGlobal != nullptr && s_lastWeaponKey != weaponKey) {
+            restoreWeapon(s_lastWeaponGlobal, s_lastWeaponKey);
+            env->DeleteGlobalRef(s_lastWeaponGlobal);
+            s_lastWeaponGlobal = nullptr;
+            s_lastWeaponKey = "";
+        }
+
+        // Cachear los originales la primera vez que se ve esta arma en ON.
+        if (s_originals.find(weaponKey) == s_originals.end( )) {
+            WeaponStatsOriginal orig;
+            orig.recoilDelay = env->CallIntMethod(weaponObj, s_getRecoilDelayMethod);
+            env->ExceptionClear( );
+            orig.criticalChance = env->CallFloatMethod(weaponObj, s_getCriticalChanceMethod);
+            env->ExceptionClear( );
+            orig.aimingTime = env->CallIntMethod(weaponObj, s_getAimingTimeMethod);
+            env->ExceptionClear( );
+            orig.alwaysKnockdown = env->CallBooleanMethod(weaponObj, s_isAlwaysKnockdownMethod);
+            env->ExceptionClear( );
+            s_originals[weaponKey] = orig;
+        }
+
+        // Aplicar: sin retroceso + chance critica maxima + aiming instantaneo + siempre derriba.
+        env->CallVoidMethod(weaponObj, s_setRecoilDelayMethod, 0);
+        env->ExceptionClear( );
+        env->CallVoidMethod(weaponObj, s_setCriticalChanceMethod, 100.0f);
+        env->ExceptionClear( );
+        env->CallVoidMethod(weaponObj, s_setAimingTimeMethod, 0);
+        env->ExceptionClear( );
+        env->CallVoidMethod(weaponObj, s_setAlwaysKnockdownMethod, (jboolean)1);
+        env->ExceptionClear( );
+
+        // Guardar global ref del arma actual para restaurarla al cambiar o apagar.
+        if (s_lastWeaponGlobal != nullptr) {
+            env->DeleteGlobalRef(s_lastWeaponGlobal);
+            s_lastWeaponGlobal = nullptr;
+        }
+        s_lastWeaponGlobal = env->NewGlobalRef(weaponObj);
+        s_lastWeaponKey = weaponKey;
+
+        env->DeleteLocalRef(weaponObj);
+        env->DeleteLocalRef(playerObj);
+
+        s_wasOn = bNoRecoil;
+    }
+
     void ApplyRemotePlayerGlow(JNIEnv* env) {
         if (env == nullptr)
             return;

@@ -99,6 +99,8 @@ namespace KryptopzConfig {
         else if (key == "bOptimalWeight") bOptimalWeight = bv;
         else if (key == "fOptimalWeight") fOptimalWeight = std::stof(value);
 
+        else if (key == "bNoRecoil") bNoRecoil = bv;
+
         else if (key == "bEnableRadar") bEnableRadar = bv;
         else if (key == "bRadarMinimized") bRadarMinimized = bv;
         else if (key == "bEnableZombieESP") bEnableZombieESP = bv;
@@ -226,6 +228,8 @@ namespace KryptopzConfig {
         file << "fOptimalCalories=" << fOptimalCalories << "\n";
         file << "bOptimalWeight=" << (bOptimalWeight ? "1" : "0") << "\n";
         file << "fOptimalWeight=" << fOptimalWeight << "\n";
+
+        file << "bNoRecoil=" << (bNoRecoil ? "1" : "0") << "\n";
 
         file << "\n[Visuals]\n";
         file << "bEnableRadar=" << (bEnableRadar ? "1" : "0") << "\n";

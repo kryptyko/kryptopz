@@ -185,6 +185,9 @@ namespace ESPRadar {
     inline bool bOptimalWeight = false;            // fija peso a fOptimalWeight
     inline float fOptimalWeight = 80.0f;           // objetivo de peso (kg)
 
+    // No Recoil (v0.3.21)
+    inline bool bNoRecoil = false;                 // sin retroceso + punteria maxima + siempre derriba
+
     // Item Filters
     inline bool bFilterMelee = true;
     inline bool bFilterFirearms = true;
@@ -273,6 +276,7 @@ namespace ESPRadar {
     void ApplyZombiesDontAttack(JNIEnv* env);
     void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
     void ApplyOptimalNutrition(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
+    void ApplyNoRecoil(JNIEnv* env);
      void ApplyVehicleAlwaysRun(JNIEnv* env);
      void ApplyUnlimitedAmmo(JNIEnv* env);
      void ApplyRemotePlayerGlow(JNIEnv* env);

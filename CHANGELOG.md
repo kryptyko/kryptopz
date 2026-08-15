@@ -23,8 +23,8 @@
 | Fase | Feature | Riesgo | Estado | Versión |
 |---|---|---|---|---|
 | 0 | Base limpia (commit mapa v0.3.18–20) | — | ✅ aprobado | v0.3.20 |
-| 1 | Optimal Calories / Weight | Bajo | 🔧 en curso | v0.3.21 |
-| 2 | No Recoil (incl. alwaysKnockdown) | Bajo | ⏳ pendiente | v0.3.21 |
+| 1 | Optimal Calories / Weight | Bajo | ⚠️ SP-only (ancla peso) | v0.3.21 |
+| 2 | No Recoil (incl. alwaysKnockdown) | Bajo | 🔧 en curso | v0.3.21 |
 | 3 | Set Kills / Hours Survived | Bajo | ⏳ pendiente | v0.3.21 |
 | 4 | Unlimited Condition + AutoRepair | Medio | ⏳ pendiente | v0.3.21 |
 | 5 | Safe Teleport | Medio-Alto | ⏳ pendiente | v0.3.21 |
@@ -56,6 +56,14 @@ pueda revertir de forma atómica.
 **Objetivo**: mantener calorías y peso del jugador en valores óptimos
 (calorías 1200, peso 80) por frame, mismo patrón que No Bad Moodles.
 
+> **⚠️ Corrección post-implementación (análisis del source)**: el peso/calorías
+> quedan **anclados** al objetivo mientras el toggle esté ON — **NO** suben/bajan
+> de peso progresivamente. **Es SP-only**: en MP el cliente no corre
+> `updateCalories()`/`setWeight` (Nutrition.java:62/168, gateados por
+> `!GameClient.client`) y el server envía `PlayerStatsPacket` con `nutrition.load()`
+> cada ~1s (`statsUpdateLimit=1000ms`, NetworkPlayerManager.java:11) → pisaría
+> nuestros valores. Útil como "no perder peso en supervivencia larga" en SP.
+
 **Nuevas variables** (`esp_radar.hpp`):
 - `bOptimalCalories` (default `false`), `fOptimalCalories` (default `1200`)
 - `bOptimalWeight` (default `false`), `fOptimalWeight` (default `80`)
@@ -77,8 +85,10 @@ pueda revertir de forma atómica.
 - [ ] Apagar → valores vuelven a fluctuar normalmente.
 - [ ] HUD debug (Ctrl+Shift+F9): sin excepciones JNI acumuladas.
 
-**Riesgo / Mitigación**: bajo. La nutrición la calcula el cliente; `SyncPlayerStatsPacket`
-es server→client admin-only (mismo patrón NoBadMoodles). Indetectable en MP.
+**Riesgo / Mitigación**: bajo, pero **SP-only**. El peso/calorías se anclan (no se
+corrigen) y en MP el server los pisa cada ~1s (`PlayerStatsPacket`), así que no
+funciona como cheat de peso en servidores ajenos. Indetectable en ambos casos
+(solo escritura de un objeto local).
 
 **Commit**: `Optimal Calories/Weight v0.3.21: setCalories(1200)+setWeight(80) por frame`
 **Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_113711.dll` · **Aprobado**: ⏳ pendiente de test en juego
@@ -100,12 +110,12 @@ Incluye `setAlwaysKnockdown(true)` (decisión del usuario: siempre derriba).
 - Restauración OFF con getters: `getRecoilDelay()I` :1567, `getCriticalChance()F` :1499, `getAimingTime()I` :1926, `isAlwaysKnockdown()Z` :1386
 
 **Archivos a tocar**:
-- [ ] `esp_radar.hpp` — var + declaración `ApplyNoRecoil(JNIEnv*)`
-- [ ] `esp_radar.cpp` — implementación (cache global refs + transición ON/OFF)
-- [ ] `hook_opengl.cpp` — llamada por frame
-- [ ] `player.hpp` — checkbox
-- [ ] `config_store.hpp` — persistencia
-- [ ] `version.hpp` — v0.3.21
+- [x] `esp_radar.hpp` — var + declaración `ApplyNoRecoil(JNIEnv*)`
+- [x] `esp_radar.cpp` — implementación (cache global refs + transición ON/OFF; restaura al cambiar de arma y al apagar vía global ref + cache por fullType)
+- [x] `hook_opengl.cpp` — llamada por frame
+- [x] `player.hpp` — checkbox
+- [x] `config_store.hpp` — persistencia
+- [x] `version.hpp` — v0.3.21
 
 **Checklist de prueba**:
 - [ ] Disparar con arma de fuego → sin retroceso, crosshair estable.
@@ -116,7 +126,7 @@ Incluye `setAlwaysKnockdown(true)` (decisión del usuario: siempre derriba).
 (`WeaponHit` solo lleva daño/rango/fuerza/dirección). Indetectable en MP.
 
 **Commit**: `No Recoil v0.3.21: setRecoilDelay(0)+setCriticalChance(100)+setAimingTime(0)+alwaysKnockdown`
-**Snapshot**: — · **Aprobado**: ⏳
+**Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_123138.dll` · **Aprobado**: ⏳ pendiente de test en juego
 
 ---
 
