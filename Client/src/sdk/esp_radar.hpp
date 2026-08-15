@@ -192,6 +192,17 @@ namespace ESPRadar {
     inline bool bUnlimitedCondition = false;       // items nunca bajan de condicion maxima
     inline bool bAutoRepairItems = false;          // items rotos/sucios/sangrados se reparan solos
 
+    // Safe Teleport (v0.3.22, Fase 5): teletransporte smooth al clic en el mapa M.
+    // El jugador se mueve gradualmente (~fTeleportSpeed tiles/s) hacia la celda
+    // elegida en UIWorldMap. Movimiento client-side a velocidad <= limite del
+    // AntiCheatSpeed (MAX_SPEED=20) -> indetectable en MP; solo terreno transitable
+    // (aborta si el tile del paso es solido / hay pared-ventana-puerta bloqueante).
+    inline bool bTeleportArm = false;              // arma el teleport (clic en mapa M define destino)
+    inline float fTeleportSpeed = 15.0f;           // velocidad del movimiento suave (1-19 tiles/s)
+    inline bool bTeleportPending = false;          // teleport en curso (auto, no persistido)
+    inline float fTeleportTargetX = 0.0f;          // destino X (celda mundo, auto)
+    inline float fTeleportTargetY = 0.0f;          // destino Y (celda mundo, auto)
+
     // Item Filters
     inline bool bFilterMelee = true;
     inline bool bFilterFirearms = true;
@@ -290,4 +301,5 @@ namespace ESPRadar {
      void ApplyWorldMapAllPlayers(JNIEnv* env);
      void ApplyWorldMapLayers(JNIEnv* env);
      void ApplyRadioPositions(JNIEnv* env);
+     void ApplyWorldMapTeleport(JNIEnv* env);
 } // namespace ESPRadar

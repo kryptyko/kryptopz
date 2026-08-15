@@ -129,6 +129,20 @@ inline void RenderPlayer( ) {
             }
             if (ESPRadar::bOptimalWeight)
                 ImGui::SliderFloat("Weight Target (kg)", &ESPRadar::fOptimalWeight, 35.0f, 150.0f, "%.1f");
+
+            ImGui::Spacing( );
+            ImGui::Separator( );
+            ImGui::Text("Safe Teleport");
+            if (ImGui::Checkbox("Teleport Mapa (clic en M)", &ESPRadar::bTeleportArm)) {
+                // Destino = clic izquierdo corto sobre UIWorldMap (mapa M); el jugador
+                // se mueve smooth hacia alli a fTeleportSpeed tiles/s (ApplyWorldMapTeleport).
+                if (!ESPRadar::bTeleportArm)
+                    ESPRadar::bTeleportPending = false;
+            }
+            if (ESPRadar::bTeleportArm)
+                ImGui::SliderFloat("Velocidad tiles/s", &ESPRadar::fTeleportSpeed, 1.0f, 19.0f, "%.0f");
+            if (ESPRadar::bTeleportArm)
+                ImGui::TextDisabled("Mundo: Shift+clic izq. en el suelo.\nMapa M: clic izq. sin arrastrar.");
         } catch (...) {
             LOG("Error");
         }

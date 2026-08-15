@@ -103,6 +103,9 @@ namespace KryptopzConfig {
         else if (key == "bUnlimitedCondition") bUnlimitedCondition = bv;
         else if (key == "bAutoRepairItems") bAutoRepairItems = bv;
 
+        else if (key == "bTeleportArm") bTeleportArm = bv;
+        else if (key == "fTeleportSpeed") fTeleportSpeed = std::stof(value);
+
         else if (key == "bEnableRadar") bEnableRadar = bv;
         else if (key == "bRadarMinimized") bRadarMinimized = bv;
         else if (key == "bEnableZombieESP") bEnableZombieESP = bv;
@@ -234,6 +237,9 @@ namespace KryptopzConfig {
         file << "bNoRecoil=" << (bNoRecoil ? "1" : "0") << "\n";
         file << "bUnlimitedCondition=" << (bUnlimitedCondition ? "1" : "0") << "\n";
         file << "bAutoRepairItems=" << (bAutoRepairItems ? "1" : "0") << "\n";
+
+        file << "bTeleportArm=" << (bTeleportArm ? "1" : "0") << "\n";
+        file << "fTeleportSpeed=" << fTeleportSpeed << "\n";
 
         file << "\n[Visuals]\n";
         file << "bEnableRadar=" << (bEnableRadar ? "1" : "0") << "\n";

@@ -2246,6 +2246,470 @@ namespace ESPRadar {
         s_wasOn = bShowAllOnMap;
     }
 
+    // Safe Teleport (v0.3.22, Fase 5): teletransporte smooth al clic en el mapa M.
+    // El jugador elige un destino en UIWorldMap (tecla M) con un clic izquierdo corto
+    // (sin arrastre, <6px) y se mueve gradualmente (~fTeleportSpeed tiles/s) hacia esa
+    // celda. El propio IsoPlayer.update() -> sendPlayer2 (IsoPlayer.java:2106) envia un
+    // PlayerUpdateReliable por frame al cambiar de tile, asi que el server ve un
+    // movimiento rapido legitimo (velocidad <= 20 t/s del AntiCheatSpeed => no kickea).
+    // Terrain check por paso: si el tile destino es null / isSolid() o hay pared/
+    // ventana/puerta/stairs bloqueante (isBlockedTo) => se aborta (solo terreno
+    // transitable, mismo criterio que AntiCheatNoClip.checkPathClamp). No toca
+    // Core.debug ni forja paquetes => indetectable en MP.
+    void ApplyWorldMapTeleport(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        // Early-exit: sin armar y sin teleport en curso no hay nada que hacer (0 JNI).
+        if (!bTeleportArm && !bTeleportPending)
+            return;
+
+        JNILocalFrameGuard frameGuard(env);
+
+        // Cache de refs globales (una sola vez).
+        static jclass s_uiManagerClass = nullptr;
+        static jclass s_uiWorldMapClass = nullptr;
+        static jclass s_uiWorldMapV1Class = nullptr;
+        static jclass s_mouseClass = nullptr;
+        static jclass s_isoPlayerClass = nullptr;
+        static jclass s_isoWorldClass = nullptr;
+        static jclass s_isoCellClass = nullptr;
+        static jclass s_isoGridSquareClass = nullptr;
+        static jmethodID s_uiManagerGetUIMethod = nullptr;
+        static jmethodID s_uiListSizeMethod = nullptr;
+        static jmethodID s_uiListGetMethod = nullptr;
+        static jmethodID s_uiWorldMapGetAPIv1Method = nullptr;
+        static jmethodID s_uiWorldMapV1MouseToWorldXMethod = nullptr;
+        static jmethodID s_uiWorldMapV1MouseToWorldYMethod = nullptr;
+        static jfieldID s_uiWorldMapVisibleField = nullptr;
+        static jmethodID s_mouseGetXAMethod = nullptr;
+        static jmethodID s_mouseGetYAMethod = nullptr;
+        static jmethodID s_mouseIsButtonDownMethod = nullptr;
+        static jmethodID s_isoPlayerGetInstanceMethod = nullptr;
+        static jmethodID s_isoPlayerGetXMethod = nullptr;
+        static jmethodID s_isoPlayerGetYMethod = nullptr;
+        static jmethodID s_isoPlayerGetZMethod = nullptr;
+        static jmethodID s_isoPlayerSetXMethod = nullptr;
+        static jmethodID s_isoPlayerSetYMethod = nullptr;
+        static jmethodID s_isoPlayerSetLastXMethod = nullptr;
+        static jmethodID s_isoPlayerSetLastYMethod = nullptr;
+        static jmethodID s_isoPlayerEnsureNotInVehicleMethod = nullptr;
+        static jfieldID s_isoWorldInstanceField = nullptr;
+        static jmethodID s_isoWorldGetCellMethod = nullptr;
+        static jmethodID s_isoCellGetGridSquareMethod = nullptr;
+        static jmethodID s_isoGridSquareIsSolidMethod = nullptr;
+        static jmethodID s_isoGridSquareIsBlockedToMethod = nullptr;
+        // Clic en el mundo visible (Shift+clic izq.): UIManager.getTileFromMouse + GameKeyboard + Vector2.
+        static jclass s_uiManagerClass2 = nullptr;
+        static jmethodID s_uiManagerGetTileFromMouseMethod = nullptr;
+        static jclass s_gameKeyboardClass = nullptr;
+        static jmethodID s_gameKeyboardIsKeyDownMethod = nullptr;
+        static jclass s_vector2Class = nullptr;
+        static jfieldID s_vector2XField = nullptr;
+        static jfieldID s_vector2YField = nullptr;
+        static jmethodID s_mouseGetXMethod = nullptr;
+        static jmethodID s_mouseGetYMethod = nullptr;
+
+        // Estado de deteccion de clic (press/release de boton izquierdo).
+        static bool s_leftWasDown = false;
+        static float s_pressX = 0.0f;
+        static float s_pressY = 0.0f;
+        // Estado de deteccion de clic en el mundo (Shift+clic izq.).
+        static bool s_worldLeftWasDown = false;
+        static float s_worldPressX = 0.0f;
+        static float s_worldPressY = 0.0f;
+        // Timing del movimiento suave.
+        static std::chrono::steady_clock::time_point s_lastMoveTime = std::chrono::steady_clock::now( );
+
+        auto resolve = [&](bool& failed) {
+            auto ensure = [&](bool ok) {
+                if (!ok) {
+                    env->ExceptionClear( );
+                    failed = true;
+                }
+                return ok;
+            };
+            if (!failed && s_uiManagerClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/ui/UIManager");
+                if (ensure(localClass != nullptr))
+                    s_uiManagerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_uiManagerGetUIMethod == nullptr)
+                ensure((s_uiManagerGetUIMethod = env->GetStaticMethodID(s_uiManagerClass, "getUI", "()Ljava/util/ArrayList;")) != nullptr);
+            if (!failed && s_uiWorldMapClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/worldMap/UIWorldMap");
+                if (ensure(localClass != nullptr))
+                    s_uiWorldMapClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_uiWorldMapVisibleField == nullptr)
+                ensure((s_uiWorldMapVisibleField = env->GetFieldID(s_uiWorldMapClass, "visible", "Z")) != nullptr);
+            if (!failed && s_uiWorldMapGetAPIv1Method == nullptr)
+                ensure((s_uiWorldMapGetAPIv1Method = env->GetMethodID(s_uiWorldMapClass, "getAPIv1", "()Lzombie/worldMap/UIWorldMapV1;")) != nullptr);
+            if (!failed && s_uiWorldMapV1Class == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/worldMap/UIWorldMapV1");
+                if (ensure(localClass != nullptr))
+                    s_uiWorldMapV1Class = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_uiWorldMapV1MouseToWorldXMethod == nullptr)
+                ensure((s_uiWorldMapV1MouseToWorldXMethod = env->GetMethodID(s_uiWorldMapV1Class, "mouseToWorldX", "()F")) != nullptr);
+            if (!failed && s_uiWorldMapV1MouseToWorldYMethod == nullptr)
+                ensure((s_uiWorldMapV1MouseToWorldYMethod = env->GetMethodID(s_uiWorldMapV1Class, "mouseToWorldY", "()F")) != nullptr);
+            if (!failed && s_mouseClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/input/Mouse");
+                if (ensure(localClass != nullptr))
+                    s_mouseClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_mouseGetXAMethod == nullptr)
+                ensure((s_mouseGetXAMethod = env->GetStaticMethodID(s_mouseClass, "getXA", "()I")) != nullptr);
+            if (!failed && s_mouseGetYAMethod == nullptr)
+                ensure((s_mouseGetYAMethod = env->GetStaticMethodID(s_mouseClass, "getYA", "()I")) != nullptr);
+            if (!failed && s_mouseGetXMethod == nullptr)
+                ensure((s_mouseGetXMethod = env->GetStaticMethodID(s_mouseClass, "getX", "()I")) != nullptr);
+            if (!failed && s_mouseGetYMethod == nullptr)
+                ensure((s_mouseGetYMethod = env->GetStaticMethodID(s_mouseClass, "getY", "()I")) != nullptr);
+            if (!failed && s_mouseIsButtonDownMethod == nullptr)
+                ensure((s_mouseIsButtonDownMethod = env->GetStaticMethodID(s_mouseClass, "isButtonDown", "(I)Z")) != nullptr);
+            if (!failed && s_uiListSizeMethod == nullptr) {
+                jclass listClass = FindClassSafe(env, "java/util/ArrayList");
+                if (ensure(listClass != nullptr)) {
+                    s_uiListSizeMethod = env->GetMethodID(listClass, "size", "()I");
+                    s_uiListGetMethod = env->GetMethodID(listClass, "get", "(I)Ljava/lang/Object;");
+                    ensure(s_uiListSizeMethod != nullptr && s_uiListGetMethod != nullptr);
+                    env->DeleteLocalRef(listClass);
+                }
+            }
+            if (!failed && s_isoPlayerClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+                if (ensure(localClass != nullptr))
+                    s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_isoPlayerGetInstanceMethod == nullptr)
+                ensure((s_isoPlayerGetInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;")) != nullptr);
+            if (!failed && s_isoPlayerGetXMethod == nullptr)
+                ensure((s_isoPlayerGetXMethod = env->GetMethodID(s_isoPlayerClass, "getX", "()F")) != nullptr);
+            if (!failed && s_isoPlayerGetYMethod == nullptr)
+                ensure((s_isoPlayerGetYMethod = env->GetMethodID(s_isoPlayerClass, "getY", "()F")) != nullptr);
+            if (!failed && s_isoPlayerGetZMethod == nullptr)
+                ensure((s_isoPlayerGetZMethod = env->GetMethodID(s_isoPlayerClass, "getZ", "()F")) != nullptr);
+            if (!failed && s_isoPlayerSetXMethod == nullptr)
+                ensure((s_isoPlayerSetXMethod = env->GetMethodID(s_isoPlayerClass, "setX", "(F)F")) != nullptr);
+            if (!failed && s_isoPlayerSetYMethod == nullptr)
+                ensure((s_isoPlayerSetYMethod = env->GetMethodID(s_isoPlayerClass, "setY", "(F)F")) != nullptr);
+            if (!failed && s_isoPlayerSetLastXMethod == nullptr)
+                ensure((s_isoPlayerSetLastXMethod = env->GetMethodID(s_isoPlayerClass, "setLastX", "(F)F")) != nullptr);
+            if (!failed && s_isoPlayerSetLastYMethod == nullptr)
+                ensure((s_isoPlayerSetLastYMethod = env->GetMethodID(s_isoPlayerClass, "setLastY", "(F)F")) != nullptr);
+            if (!failed && s_isoPlayerEnsureNotInVehicleMethod == nullptr)
+                ensure((s_isoPlayerEnsureNotInVehicleMethod = env->GetMethodID(s_isoPlayerClass, "ensureNotInVehicle", "()V")) != nullptr);
+            if (!failed && s_isoWorldClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/IsoWorld");
+                if (ensure(localClass != nullptr))
+                    s_isoWorldClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_isoWorldInstanceField == nullptr)
+                ensure((s_isoWorldInstanceField = env->GetStaticFieldID(s_isoWorldClass, "instance", "Lzombie/iso/IsoWorld;")) != nullptr);
+            if (!failed && s_isoWorldGetCellMethod == nullptr)
+                ensure((s_isoWorldGetCellMethod = env->GetMethodID(s_isoWorldClass, "getCell", "()Lzombie/iso/IsoCell;")) != nullptr);
+            if (!failed && s_isoCellClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/IsoCell");
+                if (ensure(localClass != nullptr))
+                    s_isoCellClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_isoCellGetGridSquareMethod == nullptr)
+                ensure((s_isoCellGetGridSquareMethod = env->GetMethodID(s_isoCellClass, "getGridSquare", "(III)Lzombie/iso/IsoGridSquare;")) != nullptr);
+            if (!failed && s_isoGridSquareClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/IsoGridSquare");
+                if (ensure(localClass != nullptr))
+                    s_isoGridSquareClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            }
+            if (!failed && s_isoGridSquareIsSolidMethod == nullptr)
+                ensure((s_isoGridSquareIsSolidMethod = env->GetMethodID(s_isoGridSquareClass, "isSolid", "()Z")) != nullptr);
+            if (!failed && s_isoGridSquareIsBlockedToMethod == nullptr)
+                ensure((s_isoGridSquareIsBlockedToMethod = env->GetMethodID(s_isoGridSquareClass, "isBlockedTo", "(Lzombie/iso/IsoGridSquare;)Z")) != nullptr);
+            if (!failed && s_uiManagerGetTileFromMouseMethod == nullptr) {
+                if (s_uiManagerClass2 == nullptr) {
+                    jclass localClass = FindClassSafe(env, "zombie/ui/UIManager");
+                    if (ensure(localClass != nullptr))
+                        s_uiManagerClass2 = static_cast<jclass>(env->NewGlobalRef(localClass));
+                }
+                if (s_uiManagerClass2 != nullptr)
+                    ensure((s_uiManagerGetTileFromMouseMethod = env->GetStaticMethodID(s_uiManagerClass2, "getTileFromMouse", "(DDD)Lzombie/iso/Vector2;")) != nullptr);
+            }
+            if (!failed && s_gameKeyboardIsKeyDownMethod == nullptr) {
+                if (s_gameKeyboardClass == nullptr) {
+                    jclass localClass = FindClassSafe(env, "zombie/input/GameKeyboard");
+                    if (ensure(localClass != nullptr))
+                        s_gameKeyboardClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                }
+                if (s_gameKeyboardClass != nullptr)
+                    ensure((s_gameKeyboardIsKeyDownMethod = env->GetStaticMethodID(s_gameKeyboardClass, "isKeyDown", "(I)Z")) != nullptr);
+            }
+            if (!failed && s_vector2XField == nullptr) {
+                if (s_vector2Class == nullptr) {
+                    jclass localClass = FindClassSafe(env, "zombie/iso/Vector2");
+                    if (ensure(localClass != nullptr))
+                        s_vector2Class = static_cast<jclass>(env->NewGlobalRef(localClass));
+                }
+                if (s_vector2Class != nullptr) {
+                    ensure((s_vector2XField = env->GetFieldID(s_vector2Class, "x", "F")) != nullptr);
+                    ensure((s_vector2YField = env->GetFieldID(s_vector2Class, "y", "F")) != nullptr);
+                }
+            }
+        };
+
+        bool failed = false;
+        resolve(failed);
+        if (failed) {
+            // No se pudo resolver la cadena JNI: abortar teleport si habia uno.
+            bTeleportPending = false;
+            s_leftWasDown = false;
+            return;
+        }
+
+        auto now = std::chrono::steady_clock::now( );
+
+        // Helper: obtener el IsoGridSquare del tile (x,y,z).
+        auto getSquare = [&](jint x, jint y, jint z) -> jobject {
+            jobject worldObj = env->GetStaticObjectField(s_isoWorldClass, s_isoWorldInstanceField);
+            if (env->ExceptionCheck( ) || worldObj == nullptr) {
+                env->ExceptionClear( );
+                return nullptr;
+            }
+            jobject cellObj = env->CallObjectMethod(worldObj, s_isoWorldGetCellMethod);
+            env->DeleteLocalRef(worldObj);
+            if (env->ExceptionCheck( ) || cellObj == nullptr) {
+                env->ExceptionClear( );
+                return nullptr;
+            }
+            jobject sq = env->CallObjectMethod(cellObj, s_isoCellGetGridSquareMethod, x, y, z);
+            env->DeleteLocalRef(cellObj);
+            if (env->ExceptionCheck( )) {
+                env->ExceptionClear( );
+                return nullptr;
+            }
+            return sq;
+        };
+
+        // 1) Deteccion de clic en el mapa M (solo si esta armado).
+        if (bTeleportArm) {
+            // Buscar un UIWorldMap visible en UIManager.getUI().
+            jobject activeMapObj = nullptr;
+            jobject uiListObj = env->CallStaticObjectMethod(s_uiManagerClass, s_uiManagerGetUIMethod);
+            if (!env->ExceptionCheck( ) && uiListObj != nullptr) {
+                jint uiCount = env->CallIntMethod(uiListObj, s_uiListSizeMethod);
+                env->ExceptionClear( );
+                for (jint i = 0; i < uiCount && activeMapObj == nullptr; ++i) {
+                    jobject elemObj = env->CallObjectMethod(uiListObj, s_uiListGetMethod, i);
+                    if (env->ExceptionCheck( ) || elemObj == nullptr) {
+                        env->ExceptionClear( );
+                        continue;
+                    }
+                    if (env->IsInstanceOf(elemObj, s_uiWorldMapClass)
+                        && env->GetBooleanField(elemObj, s_uiWorldMapVisibleField)) {
+                        // Tomar el local ref del loop como activeMapObj (no se borra aqui).
+                        activeMapObj = elemObj;
+                    } else {
+                        env->DeleteLocalRef(elemObj);
+                    }
+                }
+                env->DeleteLocalRef(uiListObj);
+            } else {
+                env->ExceptionClear( );
+            }
+
+            if (activeMapObj != nullptr) {
+                jboolean down = env->CallStaticBooleanMethod(s_mouseClass, s_mouseIsButtonDownMethod, (jint)0);
+                env->ExceptionClear( );
+                if (down && !s_leftWasDown) {
+                    // Press edge: recordar posicion del press.
+                    s_pressX = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetXAMethod);
+                    env->ExceptionClear( );
+                    s_pressY = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetYAMethod);
+                    env->ExceptionClear( );
+                    s_leftWasDown = true;
+                } else if (!down && s_leftWasDown) {
+                    // Release edge: clic si el cursor casi no se movio (<6px).
+                    float relX = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetXAMethod);
+                    env->ExceptionClear( );
+                    float relY = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetYAMethod);
+                    env->ExceptionClear( );
+                    float ddx = relX - s_pressX;
+                    float ddy = relY - s_pressY;
+                    s_leftWasDown = false;
+                    if (std::sqrt(ddx * ddx + ddy * ddy) < 6.0f) {
+                        // Clic -> destino = celda bajo el cursor.
+                        jobject apiV1Obj = env->CallObjectMethod(activeMapObj, s_uiWorldMapGetAPIv1Method);
+                        if (!env->ExceptionCheck( ) && apiV1Obj != nullptr) {
+                            float wx = env->CallFloatMethod(apiV1Obj, s_uiWorldMapV1MouseToWorldXMethod);
+                            env->ExceptionClear( );
+                            float wy = env->CallFloatMethod(apiV1Obj, s_uiWorldMapV1MouseToWorldYMethod);
+                            env->ExceptionClear( );
+                            fTeleportTargetX = std::floor(wx) + 0.5f;
+                            fTeleportTargetY = std::floor(wy) + 0.5f;
+                            bTeleportPending = true;
+                            s_lastMoveTime = now;
+                            // Salir del vehiculo si estamos dentro (patron TeleportPacket).
+                            jobject localPlayerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_isoPlayerGetInstanceMethod);
+                            if (!env->ExceptionCheck( ) && localPlayerObj != nullptr) {
+                                env->CallVoidMethod(localPlayerObj, s_isoPlayerEnsureNotInVehicleMethod);
+                                env->ExceptionClear( );
+                                env->DeleteLocalRef(localPlayerObj);
+                            } else {
+                                env->ExceptionClear( );
+                            }
+                            env->DeleteLocalRef(apiV1Obj);
+                        } else {
+                            env->ExceptionClear( );
+                        }
+                    }
+                }
+                env->DeleteLocalRef(activeMapObj);
+            } else {
+                // Mapa no abierto: resetear estado de clic del mapa.
+                s_leftWasDown = false;
+
+                // Clic en el mundo visible: Shift + clic izquierdo (sin arrastre, <6px)
+                // convierte el cursor a tile con UIManager.getTileFromMouse(mxw, myw, z)
+                // (la misma conversion que usa el juego para caminar con el clic derecho).
+                // Se evita el clic normal (atacar) exigiendo Shift.
+                jboolean shiftDown = env->CallStaticBooleanMethod(s_gameKeyboardClass, s_gameKeyboardIsKeyDownMethod, (jint)42); // LSHIFT
+                if (shiftDown == 0)
+                    shiftDown = env->CallStaticBooleanMethod(s_gameKeyboardClass, s_gameKeyboardIsKeyDownMethod, (jint)54); // RSHIFT
+                env->ExceptionClear( );
+
+                if (shiftDown) {
+                    jboolean down = env->CallStaticBooleanMethod(s_mouseClass, s_mouseIsButtonDownMethod, (jint)0);
+                    env->ExceptionClear( );
+                    if (down && !s_worldLeftWasDown) {
+                        s_worldPressX = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetXAMethod);
+                        env->ExceptionClear( );
+                        s_worldPressY = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetYAMethod);
+                        env->ExceptionClear( );
+                        s_worldLeftWasDown = true;
+                    } else if (!down && s_worldLeftWasDown) {
+                        float relX = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetXAMethod);
+                        env->ExceptionClear( );
+                        float relY = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetYAMethod);
+                        env->ExceptionClear( );
+                        float ddx = relX - s_worldPressX;
+                        float ddy = relY - s_worldPressY;
+                        s_worldLeftWasDown = false;
+                        if (std::sqrt(ddx * ddx + ddy * ddy) < 6.0f && s_uiManagerGetTileFromMouseMethod != nullptr) {
+                            jobject localPlayerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_isoPlayerGetInstanceMethod);
+                            if (!env->ExceptionCheck( ) && localPlayerObj != nullptr) {
+                                float pz = env->CallFloatMethod(localPlayerObj, s_isoPlayerGetZMethod);
+                                env->ExceptionClear( );
+                                // El juego llama getTileFromMouse(mxw, myw, ...) con mxw/myw =
+                                // Mouse.getX()/getY() (CON zoom) - ver UIManager.java:533-536.
+                                // getXA/getYA (sin zoom) solo sirven para detectar el arrastre.
+                                float mwX = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetXMethod);
+                                env->ExceptionClear( );
+                                float mwY = (float)env->functions->CallStaticIntMethod(env, s_mouseClass, s_mouseGetYMethod);
+                                env->ExceptionClear( );
+                                jobject vec = env->CallStaticObjectMethod(s_uiManagerClass2, s_uiManagerGetTileFromMouseMethod, (jdouble)mwX, (jdouble)mwY, (jdouble)(jint)std::floor(pz));
+                                if (!env->ExceptionCheck( ) && vec != nullptr) {
+                                    fTeleportTargetX = env->GetFloatField(vec, s_vector2XField) + 0.5f;
+                                    fTeleportTargetY = env->GetFloatField(vec, s_vector2YField) + 0.5f;
+                                    env->ExceptionClear( );
+                                    bTeleportPending = true;
+                                    s_lastMoveTime = now;
+                                    // Salir del vehiculo si estamos dentro (patron TeleportPacket).
+                                    env->CallVoidMethod(localPlayerObj, s_isoPlayerEnsureNotInVehicleMethod);
+                                    env->ExceptionClear( );
+                                    env->DeleteLocalRef(vec);
+                                } else {
+                                    env->ExceptionClear( );
+                                }
+                                env->DeleteLocalRef(localPlayerObj);
+                            } else {
+                                env->ExceptionClear( );
+                            }
+                        }
+                    } else if (!down) {
+                        s_worldLeftWasDown = false;
+                    }
+                } else {
+                    s_worldLeftWasDown = false;
+                }
+            }
+        }
+
+        // 2) Movimiento smooth hacia el destino.
+        if (bTeleportPending) {
+            jobject localPlayerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_isoPlayerGetInstanceMethod);
+            if (env->ExceptionCheck( ) || localPlayerObj == nullptr) {
+                env->ExceptionClear( );
+                bTeleportPending = false;
+                return;
+            }
+
+            float px = env->CallFloatMethod(localPlayerObj, s_isoPlayerGetXMethod);
+            env->ExceptionClear( );
+            float py = env->CallFloatMethod(localPlayerObj, s_isoPlayerGetYMethod);
+            env->ExceptionClear( );
+            float pz = env->CallFloatMethod(localPlayerObj, s_isoPlayerGetZMethod);
+            env->ExceptionClear( );
+
+            // dt clamp a 100ms (evita saltos tras pausa/loading).
+            float dt = std::chrono::duration<float>(now - s_lastMoveTime).count( );
+            s_lastMoveTime = now;
+            if (dt < 0.0f)
+                dt = 0.0f;
+            if (dt > 0.1f)
+                dt = 0.1f;
+            float step = fTeleportSpeed * dt;
+
+            float dx = fTeleportTargetX - px;
+            float dy = fTeleportTargetY - py;
+            float dist = std::sqrt(dx * dx + dy * dy);
+
+            if (dist <= step) {
+                // Llegamos: snap al destino exacto.
+                env->CallFloatMethod(localPlayerObj, s_isoPlayerSetXMethod, fTeleportTargetX);
+                env->CallFloatMethod(localPlayerObj, s_isoPlayerSetYMethod, fTeleportTargetY);
+                env->CallFloatMethod(localPlayerObj, s_isoPlayerSetLastXMethod, fTeleportTargetX);
+                env->CallFloatMethod(localPlayerObj, s_isoPlayerSetLastYMethod, fTeleportTargetY);
+                env->ExceptionClear( );
+                bTeleportPending = false;
+            } else {
+                float nx = px + dx / dist * step;
+                float ny = py + dy / dist * step;
+
+                // Terrain check del paso: tile destino no null, no solid y sin
+                // pared/ventana/puerta/stairs bloqueante desde el tile actual.
+                bool blocked = false;
+                jobject curSq = getSquare((jint)std::floor(px), (jint)std::floor(py), (jint)std::floor(pz));
+                jobject nxtSq = getSquare((jint)std::floor(nx), (jint)std::floor(ny), (jint)std::floor(pz));
+                if (curSq == nullptr || nxtSq == nullptr) {
+                    blocked = true;
+                } else {
+                    if (env->CallBooleanMethod(nxtSq, s_isoGridSquareIsSolidMethod))
+                        blocked = true;
+                    else if (env->CallBooleanMethod(curSq, s_isoGridSquareIsBlockedToMethod, nxtSq))
+                        blocked = true;
+                    env->ExceptionClear( );
+                }
+                if (curSq != nullptr)
+                    env->DeleteLocalRef(curSq);
+                if (nxtSq != nullptr)
+                    env->DeleteLocalRef(nxtSq);
+
+                if (blocked) {
+                    // Obstaculo en el trayecto: abortar y dejar al jugador donde esta.
+                    bTeleportPending = false;
+                } else {
+                    env->CallFloatMethod(localPlayerObj, s_isoPlayerSetXMethod, nx);
+                    env->CallFloatMethod(localPlayerObj, s_isoPlayerSetYMethod, ny);
+                    env->CallFloatMethod(localPlayerObj, s_isoPlayerSetLastXMethod, nx);
+                    env->CallFloatMethod(localPlayerObj, s_isoPlayerSetLastYMethod, ny);
+                    env->ExceptionClear( );
+                }
+            }
+
+            env->DeleteLocalRef(localPlayerObj);
+        }
+    }
+
     // Refresco de posiciones de lejanos via VoiceManagerData.data (SyncRadioData):
     // cada cliente envia cada ~3s su posicion al server (UpdateChannelsRoaming, la
     // entrada 0 del radioData es SIEMPRE su propia posicion) y el server la reenvia

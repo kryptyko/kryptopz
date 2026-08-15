@@ -909,3 +909,36 @@ Sección **Player** (`player.hpp`), junto a "No Recoil": checkboxes
 - `player.hpp`: 2 checkboxes.
 - `config_store.hpp`: persistencia.
 - Snapshot: `KryptopzRelease.dll_v0.3.21_20260815_133004.dll`. Test pendiente.
+
+---
+
+## 33. Safe Teleport Mapa (v0.3.22, Fase 5)
+
+Checkbox **"Teleport Mapa (clic en M)"** en la pestaña **Player** (`player.hpp`, sección **Safe Teleport**) → `ESPRadar::bTeleportArm` (default `false`, persistido) + slider **"Velocidad tiles/s"** (`fTeleportSpeed`, 1–19, default 15, persistido). Teletransporte **smooth** hacia cualquier punto elegido con clic.
+
+### Dos modos de elegir destino (v0.3.22)
+1. **Mundo visible**: con el toggle ON, **Shift + clic izquierdo** corto (<6px) sobre el suelo teletransporta a esa celda. Shift evita chocar con el clic de atacar.
+2. **Mapa M** (tecla M): clic izquierdo corto sobre el destino.
+
+### Cómo funciona (`ApplyWorldMapTeleport`, esp_radar.cpp ~:2259)
+- Llamada cada frame desde `hkWglSwapBuffers` (patrón `ApplyWorldMapAllPlayers`/`ApplyRadioPositions`); early-exit si `!bTeleportArm && !bTeleportPending` (0 JNI en reposo).
+- **Detección de clic**: itera `UIManager.getUI()` buscando un `UIWorldMap` con `visible=true`; detecta press/release del botón izquierdo (`Mouse.isButtonDown(0)`, `getXA/getYA`); release a <6px del press = clic.
+- **Destino (mapa M)**: `UIWorldMap.getAPIv1().mouseToWorldX()/mouseToWorldY()` → `fTeleportTargetX/Y = floor+0.5`. Al armar destino llama `IsoPlayer.ensureNotInVehicle()` (patrón `TeleportPacket`).
+- **Destino (clic en mundo)**: si no hay mapa abierto, `GameKeyboard.isKeyDown(42/54)` (LSHIFT/RSHIFT, keycodes LWJGL) + clic izq. corto → `UIManager.getTileFromMouse(mx, my, z)` (`(DDD)Lzombie/iso/Vector2;`) con **`Mouse.getX()/getY()` (CON zoom)** y `z = floor(getZ())`; lee `Vector2{x,y}` → `+0.5`.
+- **⚠️ Fix v0.3.22 (bug solo-oeste)**: `getTileFromMouse` espera coords CON zoom (`Mouse.getX() = x * zoom`, Mouse.java:65-71). El juego pasa `mxw/myw = Mouse.getX()/getY()` (UIManager.java:533-536/646). La primera versión usaba `getXA/getYA` (sin zoom) → a zoom≠1 el tile quedaba desplazado y solo coincidía con terreno transitable hacia el oeste; el resto abortaba en el terrain-check. Corregido leyendo `getX()/getY()` para la llamada; `getXA/getYA` solo para el arrastre <6px.
+- **Movimiento**: por frame, paso `step = fTeleportSpeed * dt` (dt clamp 100ms); snap al destino si `dist <= step`, si no avanza normalizado con `setX/setY/setLastX/setLastY`.
+- **Terrain check por paso** (criterio `AntiCheatNoClip.checkPathClamp`): `IsoWorld.instance.getCell().getGridSquare(x,y,z)` → si `null`, `isSolid()` o `isBlockedTo(vecino)` → aborta (`bTeleportPending=false`), dejando al jugador donde está.
+
+### Seguridad / anti-det
+- `IsoPlayer.update() → sendPlayer2` (IsoPlayer.java:2106) envía `PlayerUpdateReliable` por frame al cambiar de tile → el server ve movimiento rápido legítimo (velocidad ≤ 20 t/s del `AntiCheatSpeed` → no kickea).
+- No toca `Core.debug` ni forja paquetes → indetectable en MP.
+- Bug fix: línea 2383 (`setLastY`) tenía un `)` de menos en `ensure(...)` → C2760; corregido.
+
+### Archivos
+- `esp_radar.hpp`: vars `bTeleportArm`, `fTeleportSpeed`, `bTeleportPending`, `fTeleportTargetX/Y` + declaración.
+- `esp_radar.cpp`: `ApplyWorldMapTeleport()`.
+- `hook_opengl.cpp`: llamada por frame (2 ramas).
+- `player.hpp`: sección "Safe Teleport".
+- `config_store.hpp`: persistencia `bTeleportArm`/`fTeleportSpeed`.
+- `version.hpp`: v0.3.22.
+- Snapshot: `KryptopzRelease.dll_v0.3.22_20260815_144351.dll` (mapa M), `KryptopzRelease.dll_v0.3.22_20260815_153556.dll` (clic en mundo) y `KryptopzRelease.dll_v0.3.22_20260815_155851.dll` (fix zoom clic en mundo). Test pendiente: Shift+clic en cualquier dirección (no solo oeste) y confirmar movimiento suave + aborto con pared.

@@ -27,7 +27,7 @@
 | 2 | No Recoil (incl. alwaysKnockdown) | Bajo | ✅ aprobado | v0.3.21 |
 | 3 | Set Kills / Hours Survived | Bajo | ⏳ pendiente | v0.3.21 |
 | 4 | Unlimited Condition + AutoRepair | Medio | ⏳ pendiente | v0.3.21 |
-| 5 | Safe Teleport | Medio-Alto | ⏳ pendiente | v0.3.21 |
+| 5 | Safe Teleport | Medio-Alto | ✅ aprobado | v0.3.22 |
 | 6 | Extra Damage (cap 100) | Medio | ⏳ pendiente | v0.3.21 |
 
 Estados: ⏳ pendiente · 🔧 en curso · ✅ aprobado · ❌ revertido · ⚠️ con observaciones
@@ -220,35 +220,57 @@ throttling evita el costo de iterar el inventario por frame.
 
 ## Fase 5 — Safe Teleport
 
-**Objetivo**: teletransportar al jugador local a (X, Y) en pasos de 1 tile,
-enviando `sendPlayer` por paso (evita el salto brusco que detecta el anticheat).
+**Objetivo**: teletransportar al jugador local a (X, Y) de forma **suave**
+(pasos de `fTeleportSpeed` tiles/s, no en 1 tile fijo) hacia un destino elegido
+**con clic**: en el mundo visible (Shift+clic izq.) o en el mapa M (clic izq.).
+Cada paso viaja por el sync normal (`IsoPlayer.update → sendPlayer2`), así el
+server ve movimiento rápido legítimo (≤20 t/s de `AntiCheatSpeed` → no kickea).
 
-**Nuevas variables**:
-- `fTeleportX`, `fTeleportY` (floats), `bTeleportRequested`
+**Nuevas variables** (`esp_radar.hpp`):
+- `bTeleportArm` (default `false`, persistido), `fTeleportSpeed` (default `15`, 1–19)
+- `bTeleportPending`, `fTeleportTargetX`, `fTeleportTargetY`
 
-**Métodos JNI** (verificados en `zombie/iso/IsoMovingObject.java` y `GameClient.java`):
-- `setX/setY/setZ(F)F` :481/:498/:515 · `setLastX/setLastY/setLastZ(F)F` :1399/:1408/:1417
-- `GameClient.instance` (static) → `sendPlayer(IsoPlayer)V` :1502 (solo si `GameClient.client`)
-- Algoritmo: copia de `safePlayerTeleport` (EtherLuaMethods.java:160)
+**Métodos JNI** (verificados en source descompilado):
+- Destino (mundo): `UIManager.getTileFromMouse(DDD)Lzombie/iso/Vector2;` (UIManager.java:466)
+  con coords **CON zoom** `Mouse.getX()/getY()` (Mouse.java:65-71) y `z = floor(getZ())`.
+  `GameKeyboard.isKeyDown(I)Z` (LSHIFT=42, RSHIFT=54 LWJGL).
+- Destino (mapa M): `UIWorldMap.getAPIv1().mouseToWorldX()/mouseToWorldY()`.
+- Movimiento: `IsoMovingObject.setX/setY/setLastX/setLastY(F)F`.
+- Salir del vehículo: `IsoPlayer.ensureNotInVehicle()` (patrón `TeleportPacket`).
+- Terrain check por paso: `IsoWorld.instance.getCell().getGridSquare(x,y,z)` →
+  null/`isSolid()`/`isBlockedTo` aborta (criterio `AntiCheatNoClip.checkPathClamp`).
 
 **Archivos a tocar**:
-- [ ] `esp_radar.hpp` — vars + declaración `DoSafeTeleport(JNIEnv*, float, float)`
-- [ ] `esp_radar.cpp` — implementación del bucle en pasos de 1 tile
-- [ ] `player.hpp` — 2 inputs X/Y + botón "Teleport"
-- [ ] `config_store.hpp` — no persistente (inputs opcionales)
-- [ ] `version.hpp` — v0.3.21
+- [x] `esp_radar.hpp` — vars + declaración `ApplyWorldMapTeleport(JNIEnv*)`
+- [x] `esp_radar.cpp` — implementación (~:2259): detección de clic (mapa M +
+  Shift+clic mundo), destino, movimiento smooth con terrain-check
+- [x] `hook_opengl.cpp` — llamada por frame (líneas 60/75)
+- [x] `player.hpp` — sección "Safe Teleport" (toggle + slider velocidad + texto de uso)
+- [x] `config_store.hpp` — persistencia `bTeleportArm`/`fTeleportSpeed`
+- [x] `version.hpp` — v0.3.22
+
+**⚠️ Fixes durante la implementación**:
+1. **Compilación**: falta `)` en `ensure(...setLastY...)` (esp_radar.cpp) → C2760.
+2. **Compilación**: `JNI_FALSE/JNI_TRUE` no declarados en el jni.h local → comparar con 0.
+3. **Bug funcional "solo teleporta hacia el oeste"**: `getTileFromMouse` espera coords
+   CON zoom (`Mouse.getX() = x*zoom`). Se pasaban `getXA/getYA` (sin zoom) → a zoom≠1
+   el tile quedaba desplazado por la proyección iso y solo coincidía con terreno
+   transitable hacia el oeste (el resto abortaba por terrain-check). Fix: `getX()/getY()`
+   para la llamada; `getXA/getYA` solo para la detección de arrastre (<6px).
 
 **Checklist de prueba**:
-- [ ] SP: teleport a una coordenada lejana funciona y el mundo se carga.
-- [ ] El HUD de coordenadas refleja la nueva posición.
-- [ ] MP (si aplica): documentar si el server acepta el movimiento.
+- [x] SP/MP: Shift+clic en el suelo en las 4 direcciones → teleport suave (aprobado).
+- [x] Mapa M: clic izq. sin arrastrar → teleport al punto del mapa.
+- [ ] Movimiento interrumpido por pared → aborta y deja al jugador donde está.
+- [ ] Con vehículo: sale del coche antes de teleportar.
 
-**Riesgo / Mitigación**: medio-alto (el mayor de la iteración). Los pasos de 1
-tile + `sendPlayer` replican el truco anti-salto de EtherMenu; riesgo residual de
-admin humano al atravesar paredes. SP 100% seguro.
+**Riesgo / Mitigación**: medio-alto. Movimiento por el sync normal (server el
+autoritativo) → no forja paquetes, no toca `Core.debug`; riesgo residual de admin
+humano al ver movimiento rápido.
 
-**Commit**: `Safe Teleport v0.3.21: teleport en pasos de 1 tile + sendPlayer (anti-salto)`
-**Snapshot**: — · **Aprobado**: ⏳
+**Commit**: `Safe Teleport v0.3.22: teleport suave con Shift+clic en mundo / clic en mapa M (fix zoom)`
+**Snapshot**: `...v0.3.22_20260815_144351.dll` (mapa M) · `...v0.3.22_20260815_153556.dll`
+(clic mundo) · `...v0.3.22_20260815_155851.dll` (fix zoom) · **Aprobado**: ✅ 2026-08-15
 
 ---
 
@@ -293,6 +315,7 @@ admin humano al atravesar paredes. SP 100% seguro.
 |---|---|---|---|---|
 | 2026-08-15 | 0 | ✅ Aprobado (base limpia) | — | `170a2be` |
 | 2026-08-15 | 2 | ✅ Aprobado (No Recoil fix) | `...v0.3.21_20260815_125534.dll` | `8030bbc` |
+| 2026-08-15 | 5 | ✅ Aprobado (Safe Teleport) | `...v0.3.22_20260815_155851.dll` | *este commit* |
 
 ---
 
