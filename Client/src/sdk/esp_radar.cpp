@@ -295,6 +295,9 @@ namespace ESPRadar {
         // No Bad Moodles: mantener los stats elegidos en 0 cada ciclo (50ms).
         ApplyNoBadMoodles(env, isoPlayerClass, localPlayerObj);
 
+        // Optimal Calories / Weight: mantener la nutricion en valores optimos (50ms).
+        ApplyOptimalNutrition(env, isoPlayerClass, localPlayerObj);
+
         if (bUnlimitedCarry) {
             jmethodID setMaxWeightMethod = env->GetMethodID(isoPlayerClass, "setMaxWeight", "(I)V");
             if (setMaxWeightMethod != nullptr) {
@@ -2946,6 +2949,86 @@ namespace ESPRadar {
             setStat(s_sicknessField);
 
         env->DeleteLocalRef(statsObj);
+    }
+
+    // Optimal Calories / Weight: mantiene la nutricion del jugador local en valores
+    // optimos mientras el toggle este activo. Se llama desde Update() (50ms), que ya
+    // tiene el IsoPlayer local resuelto. La nutricion la calcula el cliente; el server
+    // solo sincroniza BodyDamage.ZOMBIE_INFECTION => indetectable en MP (mismo patrón
+    // que No Bad Moodles).
+    void ApplyOptimalNutrition(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj) {
+        if (env == nullptr || isoPlayerClass == nullptr || localPlayerObj == nullptr)
+            return;
+
+        // Early-exit rapido: si ningun toggle esta activo no hacer JNI.
+        if (!bOptimalCalories && !bOptimalWeight)
+            return;
+
+        JNILocalFrameGuard frameGuard(env);
+
+        static jmethodID s_getNutritionMethod = nullptr;
+        static jclass s_nutritionClass = nullptr;
+        static jmethodID s_getCaloriesMethod = nullptr;
+        static jmethodID s_setCaloriesMethod = nullptr;
+        static jmethodID s_getWeightMethod = nullptr;
+        static jmethodID s_setWeightMethod = nullptr;
+
+        if (s_getNutritionMethod == nullptr) {
+            s_getNutritionMethod = env->GetMethodID(isoPlayerClass, "getNutrition", "()Lzombie/characters/BodyDamage/Nutrition;");
+            if (env->ExceptionCheck( ) || s_getNutritionMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getNutritionMethod = nullptr;
+            }
+        }
+        if (s_getNutritionMethod == nullptr)
+            return;
+
+        jobject nutritionObj = env->CallObjectMethod(localPlayerObj, s_getNutritionMethod);
+        if (env->ExceptionCheck( ) || nutritionObj == nullptr) {
+            env->ExceptionClear( );
+            return;
+        }
+
+        if (s_nutritionClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/BodyDamage/Nutrition");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                env->DeleteLocalRef(nutritionObj);
+                return;
+            }
+            s_nutritionClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getCaloriesMethod == nullptr) {
+            s_getCaloriesMethod = env->GetMethodID(s_nutritionClass, "getCalories", "()F");
+            s_setCaloriesMethod = env->GetMethodID(s_nutritionClass, "setCalories", "(F)V");
+            s_getWeightMethod = env->GetMethodID(s_nutritionClass, "getWeight", "()D");
+            s_setWeightMethod = env->GetMethodID(s_nutritionClass, "setWeight", "(D)V");
+            env->ExceptionClear( );
+        }
+
+        // Calorias: setCalories esta clampada [-2200, 3700] en el juego.
+        if (bOptimalCalories && s_setCaloriesMethod != nullptr) {
+            float cur = env->CallFloatMethod(nutritionObj, s_getCaloriesMethod);
+            env->ExceptionClear( );
+            if (cur < fOptimalCalories - 1.0f || cur > fOptimalCalories + 1.0f) {
+                env->CallVoidMethod(nutritionObj, s_setCaloriesMethod, fOptimalCalories);
+                env->ExceptionClear( );
+            }
+        }
+
+        // Peso: setWeight esta clampado a minimo 35 en el juego.
+        if (bOptimalWeight && s_setWeightMethod != nullptr) {
+            double cur = env->functions->CallDoubleMethod(env, nutritionObj, s_getWeightMethod);
+            env->ExceptionClear( );
+            if (cur < fOptimalWeight - 0.5 || cur > fOptimalWeight + 0.5) {
+                env->CallVoidMethod(nutritionObj, s_setWeightMethod, (jdouble)fOptimalWeight);
+                env->ExceptionClear( );
+            }
+        }
+
+        env->DeleteLocalRef(nutritionObj);
     }
 
     // Motor Siempre Encendido: fuerza el estado del motor del vehiculo del jugador

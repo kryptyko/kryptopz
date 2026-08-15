@@ -94,6 +94,11 @@ namespace KryptopzConfig {
         else if (key == "bNoBadMoodlesWet") bNoBadMoodlesWet = bv;
         else if (key == "bNoBadMoodlesSick") bNoBadMoodlesSick = bv;
 
+        else if (key == "bOptimalCalories") bOptimalCalories = bv;
+        else if (key == "fOptimalCalories") fOptimalCalories = std::stof(value);
+        else if (key == "bOptimalWeight") bOptimalWeight = bv;
+        else if (key == "fOptimalWeight") fOptimalWeight = std::stof(value);
+
         else if (key == "bEnableRadar") bEnableRadar = bv;
         else if (key == "bRadarMinimized") bRadarMinimized = bv;
         else if (key == "bEnableZombieESP") bEnableZombieESP = bv;
@@ -216,6 +221,11 @@ namespace KryptopzConfig {
         file << "bNoBadMoodlesPain=" << (bNoBadMoodlesPain ? "1" : "0") << "\n";
         file << "bNoBadMoodlesWet=" << (bNoBadMoodlesWet ? "1" : "0") << "\n";
         file << "bNoBadMoodlesSick=" << (bNoBadMoodlesSick ? "1" : "0") << "\n";
+
+        file << "bOptimalCalories=" << (bOptimalCalories ? "1" : "0") << "\n";
+        file << "fOptimalCalories=" << fOptimalCalories << "\n";
+        file << "bOptimalWeight=" << (bOptimalWeight ? "1" : "0") << "\n";
+        file << "fOptimalWeight=" << fOptimalWeight << "\n";
 
         file << "\n[Visuals]\n";
         file << "bEnableRadar=" << (bEnableRadar ? "1" : "0") << "\n";

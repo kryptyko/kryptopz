@@ -22,8 +22,8 @@
 
 | Fase | Feature | Riesgo | Estado | Versión |
 |---|---|---|---|---|
-| 0 | Base limpia (commit mapa v0.3.18–20) | — | ⏳ pendiente | v0.3.20 |
-| 1 | Optimal Calories / Weight | Bajo | ⏳ pendiente | v0.3.21 |
+| 0 | Base limpia (commit mapa v0.3.18–20) | — | ✅ aprobado | v0.3.20 |
+| 1 | Optimal Calories / Weight | Bajo | 🔧 en curso | v0.3.21 |
 | 2 | No Recoil (incl. alwaysKnockdown) | Bajo | ⏳ pendiente | v0.3.21 |
 | 3 | Set Kills / Hours Survived | Bajo | ⏳ pendiente | v0.3.21 |
 | 4 | Unlimited Condition + AutoRepair | Medio | ⏳ pendiente | v0.3.21 |
@@ -41,13 +41,13 @@ Estados: ⏳ pendiente · 🔧 en curso · ✅ aprobado · ❌ revertido · ⚠�
 pueda revertir de forma atómica.
 
 - [x] Verificar estado de git (`git status`) — cambios del mapa presentes.
-- [ ] Commit: `Map Players ALL + Cache TTL + Refresco Radio v0.3.20`
-- [ ] Verificar árbol limpio (`git status --short`).
-- [ ] Archivar DLL base (opcional): `archive_dll.bat ... '0.3.20'`.
+- [x] Commit: `Map Players ALL + Cache TTL + Refresco Radio v0.3.20`
+- [x] Verificar árbol limpio (`git status --short`).
+- [x] Archivar DLL base (opcional): `archive_dll.bat ... '0.3.20'`.
 
 **Riesgo / Mitigación**: ninguno (solo limpieza). Si algo sale mal → `git reset --soft HEAD^` mantiene los cambios.
 
-**Commit**: — · **Snapshot**: — · **Aprobado**: ⏳
+**Commit**: `170a2be` · **Snapshot**: — · **Aprobado**: ✅ 2026-08-15
 
 ---
 
@@ -65,12 +65,11 @@ pueda revertir de forma atómica.
 - `Nutrition.setWeight(D)V` :339 (clamp ≥35)
 
 **Archivos a tocar**:
-- [ ] `esp_radar.hpp` — vars + declaración `ApplyOptimalNutrition(JNIEnv*)`
-- [ ] `esp_radar.cpp` — implementación (cache global refs + early-exit + `JNILocalFrameGuard`); aplicar solo si el valor actual está fuera del objetivo
-- [ ] `hook_opengl.cpp` — llamada por frame (ambos bloques GetEnv/Attach)
-- [ ] `player.hpp` — 2 checkboxes + 2 sliders en Player
-- [ ] `config_store.hpp` — persistencia
-- [ ] `version.hpp` — v0.3.21
+- [x] `esp_radar.hpp` — vars + declaración `ApplyOptimalNutrition(JNIEnv*)`
+- [x] `esp_radar.cpp` — implementación (cache global refs + early-exit + `JNILocalFrameGuard`); aplicar solo si el valor actual está fuera del objetivo; llamada en `Update()` (50ms) junto a `ApplyNoBadMoodles`
+- [x] `player.hpp` — 2 checkboxes + 2 sliders en Player
+- [x] `config_store.hpp` — persistencia
+- [x] `version.hpp` — v0.3.21
 
 **Checklist de prueba** (en juego):
 - [ ] Activar Optimal Calories → moodle de calorías se mantiene estable/óptimo.
@@ -82,7 +81,7 @@ pueda revertir de forma atómica.
 es server→client admin-only (mismo patrón NoBadMoodles). Indetectable en MP.
 
 **Commit**: `Optimal Calories/Weight v0.3.21: setCalories(1200)+setWeight(80) por frame`
-**Snapshot**: — · **Aprobado**: ⏳
+**Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_113711.dll` · **Aprobado**: ⏳ pendiente de test en juego
 
 ---
 
@@ -260,7 +259,7 @@ admin humano al atravesar paredes. SP 100% seguro.
 
 | Fecha | Fase | Resultado | Snapshot | Commit |
 |---|---|---|---|---|
-| — | — | — | — | — |
+| 2026-08-15 | 0 | ✅ Aprobado (base limpia) | — | `170a2be` |
 
 ---
 

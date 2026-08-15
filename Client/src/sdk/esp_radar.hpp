@@ -179,6 +179,12 @@ namespace ESPRadar {
     inline bool bNoBadMoodlesWet = false;          // WETNESS (0-100)
     inline bool bNoBadMoodlesSick = false;         // SICKNESS (0-1)
 
+    // Optimal Calories / Weight (v0.3.21)
+    inline bool bOptimalCalories = false;          // fija calorias a fOptimalCalories
+    inline float fOptimalCalories = 1200.0f;       // objetivo de calorias
+    inline bool bOptimalWeight = false;            // fija peso a fOptimalWeight
+    inline float fOptimalWeight = 80.0f;           // objetivo de peso (kg)
+
     // Item Filters
     inline bool bFilterMelee = true;
     inline bool bFilterFirearms = true;
@@ -266,6 +272,7 @@ namespace ESPRadar {
     void ApplyMaxZoom(JNIEnv* env);
     void ApplyZombiesDontAttack(JNIEnv* env);
     void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
+    void ApplyOptimalNutrition(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
      void ApplyVehicleAlwaysRun(JNIEnv* env);
      void ApplyUnlimitedAmmo(JNIEnv* env);
      void ApplyRemotePlayerGlow(JNIEnv* env);

@@ -106,6 +106,20 @@ inline void RenderPlayer( ) {
             ImGui::Checkbox("No Pain", &ESPRadar::bNoBadMoodlesPain);
             ImGui::Checkbox("No Wet", &ESPRadar::bNoBadMoodlesWet);
             ImGui::Checkbox("No Sick", &ESPRadar::bNoBadMoodlesSick);
+
+            ImGui::Spacing( );
+            ImGui::Separator( );
+            ImGui::Text("Optimal Nutrition");
+            if (ImGui::Checkbox("Optimal Calories", &ESPRadar::bOptimalCalories)) {
+                // Now handled in esp_radar.cpp Update loop (ApplyOptimalNutrition)
+            }
+            if (ESPRadar::bOptimalCalories)
+                ImGui::SliderFloat("Calories Target", &ESPRadar::fOptimalCalories, 0.0f, 3000.0f, "%.0f");
+            if (ImGui::Checkbox("Optimal Weight", &ESPRadar::bOptimalWeight)) {
+                // Now handled in esp_radar.cpp Update loop (ApplyOptimalNutrition)
+            }
+            if (ESPRadar::bOptimalWeight)
+                ImGui::SliderFloat("Weight Target (kg)", &ESPRadar::fOptimalWeight, 35.0f, 150.0f, "%.1f");
         } catch (...) {
             LOG("Error");
         }
