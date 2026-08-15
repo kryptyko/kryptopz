@@ -194,14 +194,15 @@ server-side → se sobrescribe con cada kill real. Solo SP 100% garantizado.
 - `InventoryItem.setCondition(I)V` :3020 · `getConditionMax()I` :2550 · `setHaveBeenRepaired(I)V` :3429
 - `setBroken(Z)V` :3479 · `setWet(Z)V` :3884 · `setInfected(Z)V` :4041
 - `getVisual()` :2330 → `ItemVisual.removeHole(I)V` :677 · `removeBlood()V` :697 · `removeDirt()V` :703
+- Sync al server: `SyncItemFieldsPacket.setData([Ljava/lang/Object;)V` + `sendToServer(PacketType)V` (mismo patrón que UnlimitedAmmo; `processServer` aplica sin validar → el ítem reparado persiste al dropearlo y lo ven los demás).
 
 **Archivos a tocar**:
-- [ ] `esp_radar.hpp` — vars + declaración `ApplyItemRepair(JNIEnv*)`
-- [ ] `esp_radar.cpp` — implementación con **throttling ~1s** (no por frame; iterar inventario es costoso, mismo patrón del escaneo de ítems)
-- [ ] `hook_opengl.cpp` — llamada por frame (la función hace throttle interno)
-- [ ] `player.hpp` — 2 checkboxes
-- [ ] `config_store.hpp` — persistencia
-- [ ] `version.hpp` — v0.3.21
+- [x] `esp_radar.hpp` — vars + declaración `ApplyItemRepair(JNIEnv*)`
+- [x] `esp_radar.cpp` — implementación con **throttling ~1s** (no por frame; iterar inventario es costoso, mismo patrón del escaneo de ítems)
+- [x] `hook_opengl.cpp` — llamada por frame (la función hace throttle interno)
+- [x] `player.hpp` — 2 checkboxes
+- [x] `config_store.hpp` — persistencia
+- [x] `version.hpp` — v0.3.21
 
 **Checklist de prueba**:
 - [ ] Condición de un arma/ítem nunca baja de máx.
@@ -213,7 +214,7 @@ server-side → se sobrescribe con cada kill real. Solo SP 100% garantizado.
 throttling evita el costo de iterar el inventario por frame.
 
 **Commit**: `Unlimited Condition + AutoRepair v0.3.21: items nunca se rompen + auto-reparacion`
-**Snapshot**: — · **Aprobado**: ⏳
+**Snapshot**: `KryptopzRelease.dll_v0.3.21_20260815_133004.dll` · **Aprobado**: ⏳
 
 ---
 

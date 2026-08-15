@@ -51,6 +51,7 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
                 ESPRadar::ApplyVehicleAlwaysRun(env);
                 ESPRadar::ApplyUnlimitedAmmo(env);
                 ESPRadar::ApplyNoRecoil(env);
+                ESPRadar::ApplyItemRepair(env);
                 ESPRadar::ApplyRemotePlayerGlow(env);
                 ESPRadar::ApplyAlwaysDay(env);
                 ESPRadar::ApplyFullBright(env);
@@ -64,6 +65,7 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
                 ESPRadar::ApplyVehicleAlwaysRun(env);
                 ESPRadar::ApplyUnlimitedAmmo(env);
                 ESPRadar::ApplyNoRecoil(env);
+                ESPRadar::ApplyItemRepair(env);
                 ESPRadar::ApplyRemotePlayerGlow(env);
                 ESPRadar::ApplyAlwaysDay(env);
                 ESPRadar::ApplyFullBright(env);

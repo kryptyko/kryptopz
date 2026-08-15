@@ -188,6 +188,10 @@ namespace ESPRadar {
     // No Recoil (v0.3.21)
     inline bool bNoRecoil = false;                 // sin retroceso + punteria maxima + siempre derriba
 
+    // Unlimited Condition + AutoRepair (v0.3.21, Fase 4)
+    inline bool bUnlimitedCondition = false;       // items nunca bajan de condicion maxima
+    inline bool bAutoRepairItems = false;          // items rotos/sucios/sangrados se reparan solos
+
     // Item Filters
     inline bool bFilterMelee = true;
     inline bool bFilterFirearms = true;
@@ -279,6 +283,7 @@ namespace ESPRadar {
     void ApplyNoRecoil(JNIEnv* env);
      void ApplyVehicleAlwaysRun(JNIEnv* env);
      void ApplyUnlimitedAmmo(JNIEnv* env);
+     void ApplyItemRepair(JNIEnv* env);
      void ApplyRemotePlayerGlow(JNIEnv* env);
      void ApplyAlwaysDay(JNIEnv* env);
      void ApplyFullBright(JNIEnv* env);

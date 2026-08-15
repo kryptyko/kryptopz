@@ -862,3 +862,50 @@ y escribe `Nutrition.setCalories`/`setWeight` si el valor está fuera del objeti
   nuestros valores.
 
 > 📌 Detalle técnico completo en el vault → [[Optimal_Nutrition_Kryptopz]]
+
+---
+
+## 32. Unlimited Condition + AutoRepair (v0.3.21, Fase 4)
+
+Sección **Player** (`player.hpp`), junto a "No Recoil": checkboxes
+**"Unlimited Condition"** (`ESPRadar::bUnlimitedCondition`) y **"AutoRepair Items"**
+(`ESPRadar::bAutoRepairItems`), ambos default `false`, persistidos.
+
+### Cómo funciona (`ApplyItemRepair`, esp_radar.cpp ~:3702)
+- Llamada cada frame desde `hkWglSwapBuffers` (patrón ApplyNoRecoil/UnlimitedAmmo)
+  con **throttling interno ~1s** (`std::chrono::steady_clock`): escanea el inventario
+  local una vez por segundo (iterar `IsoPlayer.getInventory().getItems()`, `ArrayList`
+  con `size`/`get` — patrón del escaneo de ítems) → sin micro-freezes.
+- **Unlimited Condition**: si `getCondition() < getConditionMax()` → `setCondition(condMax)`.
+- **AutoRepair**: `setHaveBeenRepaired(0)` (solo si estaba reparado), `setWet(false)`,
+  `setInfected(false)`, y limpia el visual con `getVisual()` → `removeHole(0..16)`
+  (`BloodBodyPartType.MAX.index()=17`, 16 partes), `removeBlood()`, `removeDirt()`.
+- Cache de todos los `jclass`/`jmethodID` como global refs + `JNILocalFrameGuard`.
+
+### Sync al server (`SyncItemFieldsToServer`, esp_radar.cpp ~:3684) — **el ítem persiste reparado al dropearlo**
+- **Pregunta clave resuelta**: un ítem reparado **solo client-side NO persiste** al
+  dejarlo en el suelo — el `Transaction` de drop lleva solo IDs, el server resuelve el
+  ítem **de su propia copia** (`Transaction.java:164` `getItemWithID`) y serializa con
+  `IsoWorldInventoryObject.save → item.saveWithSize` (incluye condición).
+- **Solución**: forjar un `SyncItemFieldsPacket` al server con `setData({player, item})`
+  + `sendToServer(PacketType.SyncItemFields)`. `processServer`
+  (`SyncItemFieldsPacket.java:508-510`) aplica `setCondition` **sin validar** (solo
+  clamp a `[0, conditionMax]`) → la copia autoritativa del server se repara, el ítem
+  dropeado persiste a full y los demás jugadores lo ven reparado.
+- Helper **nuevo** (cache propio de statics) compartido conceptualmente con
+  `ApplyUnlimitedAmmo`; **no se refactorizó** el código aprobado de UnlimitedAmmo
+  (evitar regresión). Sync solo cuando hubo cambio real de condición → mínimo tráfico.
+- `setCondition(I)V` :3020 (el overload `(I,Z)V` :2971 tiene gate
+  `Core.debug && DebugOptions...unlimitedCondition`, detectable en MP → no se usa).
+
+### Seguridad
+- El estado de ítems es mayormente client-side; el server no valida condición.
+- `SyncItemFieldsPacket` ya lo usa UnlimitedAmmo (aprobado). Indetectable en MP.
+
+### Archivos
+- `esp_radar.hpp`: vars `bUnlimitedCondition`/`bAutoRepairItems` + declaración.
+- `esp_radar.cpp`: `SyncItemFieldsToServer()` (helper) + `ApplyItemRepair()` (throttle).
+- `hook_opengl.cpp`: llamada por frame junto a `ApplyNoRecoil`.
+- `player.hpp`: 2 checkboxes.
+- `config_store.hpp`: persistencia.
+- Snapshot: `KryptopzRelease.dll_v0.3.21_20260815_133004.dll`. Test pendiente.

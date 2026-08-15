@@ -3675,6 +3675,385 @@ namespace ESPRadar {
         s_wasOn = bNoRecoil;
     }
 
+    // Forja un SyncItemFieldsPacket (player, item) al server para que su copia
+    // autoritativa del item tome nuestros valores (condicion/municion/etc.). El
+    // server processServer aplica setCondition/setCurrentAmmoCount sin validar
+    // (solo clamp a los maximos legitimos del script). Reutilizado por
+    // ApplyUnlimitedAmmo y ApplyItemRepair => el estado reparado persiste en el
+    // suelo/otros jugadores, no solo en la copia local del cliente.
+    void SyncItemFieldsToServer(JNIEnv* env, jobject playerObj, jobject itemObj)
+    {
+        if (env == nullptr || playerObj == nullptr || itemObj == nullptr)
+            return;
+
+        static jclass s_gameClientClass = nullptr;
+        static jfieldID s_clientField = nullptr;
+        static jfieldID s_connectionField = nullptr;
+        static jclass s_syncItemFieldsClass = nullptr;
+        static jmethodID s_setDataMethod = nullptr;
+        static jmethodID s_sendToServerMethod = nullptr;
+        static jmethodID s_ctor = nullptr;
+        static jobject s_syncItemFieldsEnumObj = nullptr;
+        static jclass s_objClass = nullptr;
+
+        if (s_gameClientClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/network/GameClient");
+            if (localClass != nullptr) {
+                s_gameClientClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+            }
+        }
+        if (s_gameClientClass != nullptr && s_clientField == nullptr) {
+            s_clientField = env->GetStaticFieldID(s_gameClientClass, "client", "Z");
+            env->ExceptionClear( );
+        }
+        if (s_gameClientClass != nullptr && s_connectionField == nullptr) {
+            s_connectionField = env->GetStaticFieldID(s_gameClientClass, "connection", "Lzombie/core/raknet/UdpConnection;");
+            env->ExceptionClear( );
+        }
+
+        jboolean isMP = s_clientField != nullptr
+            ? env->functions->GetStaticBooleanField(env, s_gameClientClass, s_clientField) : (jboolean)0;
+
+        if (!isMP || s_connectionField == nullptr)
+            return;
+
+        jobject connObj = env->GetStaticObjectField(s_gameClientClass, s_connectionField);
+        env->ExceptionClear( );
+        if (connObj == nullptr)
+            return;
+
+        if (s_syncItemFieldsClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/network/packets/SyncItemFieldsPacket");
+            if (localClass != nullptr) {
+                s_syncItemFieldsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+            }
+        }
+        if (s_syncItemFieldsClass != nullptr && s_setDataMethod == nullptr) {
+            s_setDataMethod = env->GetMethodID(s_syncItemFieldsClass, "setData", "([Ljava/lang/Object;)V");
+            env->ExceptionClear( );
+        }
+        if (s_syncItemFieldsClass != nullptr && s_sendToServerMethod == nullptr) {
+            s_sendToServerMethod = env->GetMethodID(s_syncItemFieldsClass, "sendToServer", "(Lzombie/network/PacketTypes$PacketType;)V");
+            env->ExceptionClear( );
+        }
+        if (s_syncItemFieldsClass != nullptr && s_ctor == nullptr) {
+            s_ctor = env->GetMethodID(s_syncItemFieldsClass, "<init>", "()V");
+            env->ExceptionClear( );
+        }
+        if (s_syncItemFieldsEnumObj == nullptr) {
+            jclass packetTypesClass = FindClassSafe(env, "zombie/network/PacketTypes$PacketType");
+            if (packetTypesClass != nullptr) {
+                jfieldID enumField = env->GetStaticFieldID(packetTypesClass, "SyncItemFields", "Lzombie/network/PacketTypes$PacketType;");
+                env->ExceptionClear( );
+                if (enumField != nullptr) {
+                    jobject enumObj = env->GetStaticObjectField(packetTypesClass, enumField);
+                    env->ExceptionClear( );
+                    if (enumObj != nullptr) {
+                        s_syncItemFieldsEnumObj = env->NewGlobalRef(enumObj);
+                        env->DeleteLocalRef(enumObj);
+                    }
+                }
+                env->DeleteLocalRef(packetTypesClass);
+            } else {
+                env->ExceptionClear( );
+            }
+        }
+        if (s_objClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "java/lang/Object");
+            if (localClass != nullptr) {
+                s_objClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+            }
+        }
+
+        if (s_syncItemFieldsClass != nullptr && s_setDataMethod != nullptr
+            && s_sendToServerMethod != nullptr && s_ctor != nullptr
+            && s_syncItemFieldsEnumObj != nullptr && s_objClass != nullptr) {
+            jobjectArray args = env->functions->NewObjectArray(env, 2, s_objClass, nullptr);
+            env->ExceptionClear( );
+            if (args != nullptr) {
+                env->functions->SetObjectArrayElement(env, args, 0, playerObj);
+                env->functions->SetObjectArrayElement(env, args, 1, itemObj);
+                env->ExceptionClear( );
+
+                jobject pktObj = env->functions->NewObjectA(env, s_syncItemFieldsClass, s_ctor, nullptr);
+                env->ExceptionClear( );
+                if (pktObj != nullptr) {
+                    env->CallVoidMethod(pktObj, s_setDataMethod, args);
+                    env->ExceptionClear( );
+                    env->CallVoidMethod(pktObj, s_sendToServerMethod, s_syncItemFieldsEnumObj);
+                    env->ExceptionClear( );
+                    env->DeleteLocalRef(pktObj);
+                }
+                env->DeleteLocalRef(args);
+            }
+        }
+        env->DeleteLocalRef(connObj);
+    }
+
+    // Unlimited Condition + AutoRepair (v0.3.21, Fase 4): los items del inventario
+    // local nunca bajan de condicion maxima y (opcional) se reparan solos (agujeros,
+    // sangre, suciedad, mojado, infeccion, reparaciones previas). Se ejecuta con
+    // throttling interno de ~1s (iterar el inventario es costoso). En MP envia un
+    // SyncItemFieldsPacket forjado por item reparado (solo cuando condition < max)
+    // para que la copia autoritativa del server tambien se repare -> el item dropeado
+    // al suelo persiste reparado y los demas jugadores lo ven a full. Indetectable:
+    // el server no valida condicion (solo clamp a conditionMax).
+    void ApplyItemRepair(JNIEnv* env)
+    {
+        static bool s_wasOn = false;
+        if (!bUnlimitedCondition && !bAutoRepairItems && !s_wasOn)
+            return;
+
+        JNILocalFrameGuard frameGuard(env);
+
+        // Throttle ~1s: solo escanear el inventario una vez por segundo.
+        static std::chrono::steady_clock::time_point lastScan = std::chrono::steady_clock::now( );
+        auto now = std::chrono::steady_clock::now( );
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastScan).count( ) < 1000)
+            return;
+        lastScan = now;
+
+        static jclass s_isoPlayerClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jmethodID s_getInventoryMethod = nullptr;
+        static jclass s_itemContainerClass = nullptr;
+        static jmethodID s_getItemsMethod = nullptr;
+        static jclass s_arrayListClass = nullptr;
+        static jmethodID s_listSizeMethod = nullptr;
+        static jmethodID s_listGetMethod = nullptr;
+        static jclass s_invItemClass = nullptr;
+        static jmethodID s_getConditionMethod = nullptr;
+        static jmethodID s_getConditionMaxMethod = nullptr;
+        static jmethodID s_setConditionMethod = nullptr;
+        static jmethodID s_setHaveBeenRepairedMethod = nullptr;
+        static jmethodID s_setWetMethod = nullptr;
+        static jmethodID s_setInfectedMethod = nullptr;
+        static jmethodID s_getVisualMethod = nullptr;
+        static jclass s_itemVisualClass = nullptr;
+        static jmethodID s_removeHoleMethod = nullptr;
+        static jmethodID s_removeBloodMethod = nullptr;
+        static jmethodID s_removeDirtMethod = nullptr;
+
+        auto failSafe = [&]() {
+            s_wasOn = false;
+        };
+
+        if (s_isoPlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+            if (localClass == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+            s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getInstanceMethod == nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (s_getInventoryMethod == nullptr) {
+            jclass charClass = FindClassSafe(env, "zombie/characters/IsoGameCharacter");
+            if (charClass == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+            s_getInventoryMethod = env->GetMethodID(charClass, "getInventory", "()Lzombie/inventory/ItemContainer;");
+            env->DeleteLocalRef(charClass);
+            if (env->ExceptionCheck( ) || s_getInventoryMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (s_itemContainerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/inventory/ItemContainer");
+            if (localClass == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+            s_itemContainerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getItemsMethod == nullptr) {
+            s_getItemsMethod = env->GetMethodID(s_itemContainerClass, "getItems", "()Ljava/util/ArrayList;");
+            if (env->ExceptionCheck( ) || s_getItemsMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (s_arrayListClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "java/util/ArrayList");
+            if (localClass == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+            s_arrayListClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_listSizeMethod == nullptr) {
+            s_listSizeMethod = env->GetMethodID(s_arrayListClass, "size", "()I");
+            if (env->ExceptionCheck( ) || s_listSizeMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (s_listGetMethod == nullptr) {
+            s_listGetMethod = env->GetMethodID(s_arrayListClass, "get", "(I)Ljava/lang/Object;");
+            if (env->ExceptionCheck( ) || s_listGetMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (s_invItemClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/inventory/InventoryItem");
+            if (localClass == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+            s_invItemClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+
+        if (s_getConditionMethod == nullptr) {
+            s_getConditionMethod = env->GetMethodID(s_invItemClass, "getCondition", "()I");
+            if (env->ExceptionCheck( ) || s_getConditionMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (s_getConditionMaxMethod == nullptr) {
+            s_getConditionMaxMethod = env->GetMethodID(s_invItemClass, "getConditionMax", "()I");
+            if (env->ExceptionCheck( ) || s_getConditionMaxMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (s_setConditionMethod == nullptr) {
+            s_setConditionMethod = env->GetMethodID(s_invItemClass, "setCondition", "(I)V");
+            if (env->ExceptionCheck( ) || s_setConditionMethod == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+        }
+
+        if (bAutoRepairItems) {
+            if (s_setHaveBeenRepairedMethod == nullptr) {
+                s_setHaveBeenRepairedMethod = env->GetMethodID(s_invItemClass, "setHaveBeenRepaired", "(I)V");
+                if (env->ExceptionCheck( ) || s_setHaveBeenRepairedMethod == nullptr) { env->ExceptionClear( ); s_setHaveBeenRepairedMethod = nullptr; }
+            }
+            if (s_setWetMethod == nullptr) {
+                s_setWetMethod = env->GetMethodID(s_invItemClass, "setWet", "(Z)V");
+                if (env->ExceptionCheck( ) || s_setWetMethod == nullptr) { env->ExceptionClear( ); s_setWetMethod = nullptr; }
+            }
+            if (s_setInfectedMethod == nullptr) {
+                s_setInfectedMethod = env->GetMethodID(s_invItemClass, "setInfected", "(Z)V");
+                if (env->ExceptionCheck( ) || s_setInfectedMethod == nullptr) { env->ExceptionClear( ); s_setInfectedMethod = nullptr; }
+            }
+            if (s_getVisualMethod == nullptr) {
+                s_getVisualMethod = env->GetMethodID(s_invItemClass, "getVisual", "()Lzombie/core/skinnedmodel/visual/ItemVisual;");
+                if (env->ExceptionCheck( ) || s_getVisualMethod == nullptr) { env->ExceptionClear( ); s_getVisualMethod = nullptr; }
+            }
+            if (s_itemVisualClass == nullptr && s_getVisualMethod != nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/core/skinnedmodel/visual/ItemVisual");
+                if (localClass != nullptr) {
+                    s_itemVisualClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                    env->DeleteLocalRef(localClass);
+                } else {
+                    env->ExceptionClear( );
+                }
+            }
+            if (s_itemVisualClass != nullptr && s_removeHoleMethod == nullptr) {
+                s_removeHoleMethod = env->GetMethodID(s_itemVisualClass, "removeHole", "(I)V");
+                if (env->ExceptionCheck( ) || s_removeHoleMethod == nullptr) { env->ExceptionClear( ); s_removeHoleMethod = nullptr; }
+            }
+            if (s_itemVisualClass != nullptr && s_removeBloodMethod == nullptr) {
+                s_removeBloodMethod = env->GetMethodID(s_itemVisualClass, "removeBlood", "()V");
+                if (env->ExceptionCheck( ) || s_removeBloodMethod == nullptr) { env->ExceptionClear( ); s_removeBloodMethod = nullptr; }
+            }
+            if (s_itemVisualClass != nullptr && s_removeDirtMethod == nullptr) {
+                s_removeDirtMethod = env->GetMethodID(s_itemVisualClass, "removeDirt", "()V");
+                if (env->ExceptionCheck( ) || s_removeDirtMethod == nullptr) { env->ExceptionClear( ); s_removeDirtMethod = nullptr; }
+            }
+        }
+
+        if (s_listSizeMethod == nullptr || s_listGetMethod == nullptr
+            || s_getConditionMethod == nullptr || s_getConditionMaxMethod == nullptr
+            || s_setConditionMethod == nullptr) {
+            failSafe( );
+            return;
+        }
+
+        jobject playerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck( ) || playerObj == nullptr) { env->ExceptionClear( ); failSafe( ); return; }
+
+        jobject inventoryObj = env->CallObjectMethod(playerObj, s_getInventoryMethod);
+        if (env->ExceptionCheck( ) || inventoryObj == nullptr) {
+            env->ExceptionClear( );
+            env->DeleteLocalRef(playerObj);
+            failSafe( );
+            return;
+        }
+
+        jobject itemsListObj = env->CallObjectMethod(inventoryObj, s_getItemsMethod);
+        env->DeleteLocalRef(inventoryObj);
+        if (env->ExceptionCheck( ) || itemsListObj == nullptr) {
+            env->ExceptionClear( );
+            env->DeleteLocalRef(playerObj);
+            failSafe( );
+            return;
+        }
+
+        jint listSize = env->CallIntMethod(itemsListObj, s_listSizeMethod);
+        if (env->ExceptionCheck( )) env->ExceptionClear( );
+
+        for (jint i = 0; i < listSize; i++) {
+            jobject itemObj = env->CallObjectMethod(itemsListObj, s_listGetMethod, i);
+            if (env->ExceptionCheck( ) || itemObj == nullptr) {
+                env->ExceptionClear( );
+                if (itemObj != nullptr) env->DeleteLocalRef(itemObj);
+                continue;
+            }
+
+            jint cond = env->CallIntMethod(itemObj, s_getConditionMethod);
+            if (env->ExceptionCheck( )) { env->ExceptionClear( ); env->DeleteLocalRef(itemObj); continue; }
+            jint condMax = env->CallIntMethod(itemObj, s_getConditionMaxMethod);
+            if (env->ExceptionCheck( )) { env->ExceptionClear( ); env->DeleteLocalRef(itemObj); continue; }
+
+            bool changed = false;
+            if (bUnlimitedCondition && cond < condMax) {
+                env->CallVoidMethod(itemObj, s_setConditionMethod, condMax);
+                env->ExceptionClear( );
+                changed = true;
+            }
+
+            if (bAutoRepairItems) {
+                if (s_setHaveBeenRepairedMethod != nullptr && cond > 0 && cond < condMax) {
+                    env->CallVoidMethod(itemObj, s_setHaveBeenRepairedMethod, 0);
+                    env->ExceptionClear( );
+                }
+                if (s_setWetMethod != nullptr) {
+                    env->CallVoidMethod(itemObj, s_setWetMethod, (jboolean)0);
+                    env->ExceptionClear( );
+                }
+                if (s_setInfectedMethod != nullptr) {
+                    env->CallVoidMethod(itemObj, s_setInfectedMethod, (jboolean)0);
+                    env->ExceptionClear( );
+                }
+                if (s_getVisualMethod != nullptr && s_itemVisualClass != nullptr) {
+                    jobject visualObj = env->CallObjectMethod(itemObj, s_getVisualMethod);
+                    if (!env->ExceptionCheck( ) && visualObj != nullptr) {
+                        // removeHole por cada body part (MAX.index() = 17 -> 16 partes).
+                        for (jint b = 0; b < 17; b++) {
+                            if (s_removeHoleMethod != nullptr) {
+                                env->CallVoidMethod(visualObj, s_removeHoleMethod, b);
+                                env->ExceptionClear( );
+                            }
+                        }
+                        if (s_removeBloodMethod != nullptr) {
+                            env->CallVoidMethod(visualObj, s_removeBloodMethod);
+                            env->ExceptionClear( );
+                        }
+                        if (s_removeDirtMethod != nullptr) {
+                            env->CallVoidMethod(visualObj, s_removeDirtMethod);
+                            env->ExceptionClear( );
+                        }
+                        env->DeleteLocalRef(visualObj);
+                    } else {
+                        env->ExceptionClear( );
+                    }
+                }
+            }
+
+            // Sync al server solo si hubo cambio real (minimo trafico de red).
+            if (changed) {
+                SyncItemFieldsToServer(env, playerObj, itemObj);
+            }
+
+            env->DeleteLocalRef(itemObj);
+        }
+
+        env->DeleteLocalRef(itemsListObj);
+        env->DeleteLocalRef(playerObj);
+
+        s_wasOn = (bUnlimitedCondition || bAutoRepairItems);
+    }
+
     void ApplyRemotePlayerGlow(JNIEnv* env) {
         if (env == nullptr)
             return;
