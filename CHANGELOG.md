@@ -309,6 +309,28 @@ humano al ver movimiento rápido.
 
 ---
 
+## v0.3.27 — Always Headshot fijo al 100% (sin slider de probabilidad)
+
+**Cambios**:
+- Eliminado el RNG (`std::mt19937`/`uniform_int_distribution`) y la variable
+  `fAlwaysHeadshotChance` del header, de `config_store.hpp` (carga+guardado) y del slider UI.
+- El flag `isCriticalHit` ahora se fija **siempre** (`lastCrit = (jboolean)1`) en los bordes
+  del swing (mantiene el fix anti-stutter, sin probabilidad por golpe).
+- Always Hit y No Recoil **intactos** (capas distintas: precisión / stats de arma).
+
+**Archivos**: `esp_radar.{hpp,cpp}`, `config_store.hpp`, `player.hpp`, `version.hpp`.
+
+**Snapshot**: `KryptopzRelease.dll_v0.3.27_20260816_120324.dll`
+
+**Test pendiente**: activar Always Headshot y confirmar que todo golpe es crítico
+(retículo al máximo, daño doble, derribos). Recomendado usar con **Always Hit** para no
+fallar la tirada de precisión.
+
+**Documentación**: nueva nota del vault
+[[Diferencia_Headshot_vs_AlwaysHit_vs_NoRecoil]] con la comparativa de los 3 cheats.
+
+---
+
 ## Bitácora de aprobaciones
 
 | Fecha | Fase | Resultado | Snapshot | Commit |

@@ -70,22 +70,24 @@ Injector.exe "Client\Build\Release\archive\KryptopzRelease_v0.2.0_20260808_15553
 
 ---
 
-## 5. Cheat "Always Headshot" (v0.3.0+)
+## 5. Cheat "Always Headshot" (v0.3.0+, crítico siempre 100% desde v0.3.27)
 
-Toggle en el menú **Player** que fuerza `IsoPlayer.setCriticalHit(true/false)` vía JNI cada 50ms en `ESPRadar::Update`, con **probabilidad configurable**:
+Toggle en el menú **Player** que fuerza `IsoPlayer.setCriticalHit(true)` vía JNI cada 50ms en `ESPRadar::Update`. **Desde v0.3.27 el crítico es siempre 100%** (se eliminó el slider de probabilidad):
 
-- **Slider "Headshot Chance"** (`fAlwaysHeadshotChance`, 0–100%) controla la probabilidad de que el golpe sea **crítico**. Con 100% = comportamiento original (todo crítico); con 50% la mitad de los golpes son críticos; con 0% no se fuerza ningún crítico.
-- El roll se hace con `std::mt19937` estático + `uniform_int_distribution(0,99)` (esp_radar.cpp, bloque `bAlwaysHeadshot`).
-- **Probabilidad por golpe (fix stutter)**: escribir `setCriticalHit` cada 50ms durante el swing hacía "parpadear" el flag y el juego lee `isCriticalHit` varias veces por golpe (velocidad de combate ×1.1 CombatManager:3384, derribo IsoPlayer:4139/4142, closeKill CombatManager:878, paquete CombatManager:1218) → la animación del golpe se reiniciaba (se veía como "varios golpes"). Ahora el flag solo se escribe en los bordes del swing usando `isPerformingAttackAnimation()` (sig `()Z`): en idle se tira y se aplica, al iniciar el swing se reaplica una vez, y **durante el swing no se escribe**.
-- Se persiste en el `.cfg`.
+- **v0.3.0–v0.3.26**: había **slider "Headshot Chance"** (`fAlwaysHeadshotChance`, 0–100%) que controlaba la probabilidad de crítico, con roll `std::mt19937` + `uniform_int_distribution(0,99)`.
+- **v0.3.27**: `fAlwaysHeadshotChance` **eliminada** (header, `config_store.hpp` carga+guardado y UI) y el RNG quitado → `lastCrit = (jboolean)1` fijo. El `.cfg` viejo con esa clave se ignora.
+- **Probabilidad por golpe (fix stutter)**: escribir `setCriticalHit` cada 50ms durante el swing hacía "parpadear" el flag y el juego lee `isCriticalHit` varias veces por golpe (velocidad de combate ×1.1 CombatManager:3384, derribo IsoPlayer:4139/4142, closeKill CombatManager:878, paquete CombatManager:1218) → la animación del golpe se reiniciaba (se veía como "varios golpes"). Ahora el flag solo se escribe en los bordes del swing usando `isPerformingAttackAnimation()` (sig `()Z`): en idle se aplica, al iniciar el swing se reaplica una vez, y **durante el swing no se escribe**.
+- Se persiste en el `.cfg` (`bAlwaysHeadshot`).
 
 ### Efectos
-1. Golpes **críticos** con probabilidad `fAlwaysHeadshotChance` (daño ×2 por defecto).
+1. Golpes **críticos siempre** (daño ×2 por defecto).
 2. **1/3 de probabilidad de headshot** en zombis (`IsoZombie.Hit`: `isCriticalHit && Rand.NextBool(3)`), más ~1/7 base siempre.
-3. Headshot real resultante ≈ `chance/100 × 33% + 14%`.
+3. Headshot real resultante ≈ `100% × 33% + 14%` ≈ **47%**.
 4. Detalles completos en `f:\memoria\memoria\Mecanica_Headshot_Zombie_PZ.md`.
 
 > 📌 Nota del vault → [[Mecanica_Headshot_Zombie_PZ]]
+
+> 📌 **Comparativa de los 3 cheats de combate (Headshot / Always Hit / No Recoil)** → [[Diferencia_Headshot_vs_AlwaysHit_vs_NoRecoil]]
 
 ---
 
@@ -942,3 +944,80 @@ Checkbox **"Teleport Mapa (clic en M)"** en la pestaña **Player** (`player.hpp`
 - `config_store.hpp`: persistencia `bTeleportArm`/`fTeleportSpeed`.
 - `version.hpp`: v0.3.22.
 - Snapshot: `KryptopzRelease.dll_v0.3.22_20260815_144351.dll` (mapa M), `KryptopzRelease.dll_v0.3.22_20260815_153556.dll` (clic en mundo) y `KryptopzRelease.dll_v0.3.22_20260815_155851.dll` (fix zoom clic en mundo). Test pendiente: Shift+clic en cualquier dirección (no solo oeste) y confirmar movimiento suave + aborto con pared.
+
+---
+
+## 34. Circulo de Mira (v0.3.23, Fase 6)
+
+Checkbox **"Circulo de Mira"** en la pestaña **Render** → **Visuals & Radar** (`render.hpp`) → `ESPRadar::bAimCircle` (default `false`, persistido) + slider **"Radio Circulo (tiles)"** (`fAimCircleRadius`, 0.5–4.0, default 2.0, persistido). Al disparar un arma de fuego **no-escopeta**, todos los zombies dentro del círculo (centrado en el retículo, proyección iso del mundo) reciben el impacto. SP: todos (tope 9). MP: tope 3.
+
+### Cómo funciona (inyección en `ballisticsSpreadData` + override de threshold)
+Cadena balística confirmada en el source (`zombie/`):
+1. `calculateHitListWeapon` (CombatManager.java:2027) arma candidatos desde `IsoWorld.instance.currentCell.getObjectList()`; ranged: gate `isHittableBallisticsTarget` (:2108-2115) = `getIsoAimingPosition().distanceTo(target) < combatConfig.get(BALLISTICS_CONTROLLER_DISTANCE_THRESHOLD)` + **LOS real** (`LosUtil.lineClear`, :2121). → **no wallhack** (sin LOS no entran al hitList).
+2. `processBallisticsTargets` (:2181): para no-falloff llama `getCameraTargets`+`getTargets` (NO tocan `ballisticsSpreadData`); filtro `isValidTarget(id) || isValidCachedTarget(id)` (:2235).
+3. `calculateHitInfoList` (:2330): `maxHit = getMaxHitCount()` (default 1000); filtro final `isValidTarget(id)` (:2400-2401).
+4. `isValidTarget` = `isTarget || isCameraTarget || isSpreadTarget` (BallisticsController.java:314-316).
+
+**Inyección**: `ApplyAimCircle(JNIEnv*)` (esp_radar.cpp, patrón `ApplyAlwaysDay`) cada frame desde `hkWglSwapBuffers`:
+- **Override del gate inicial**: `CombatManager.getInstance().getCombatConfig().set(BALLISTICS_CONTROLLER_DISTANCE_THRESHOLD, max(original, fAimCircleRadius))` (original capturado una vez, default 2.75; restaurado en OFF). Sin esto los zombies del círculo a > 2.75 tiles ni serían candidatos.
+- **Centro**: `getIsoAimingPosition()` (`IsoPlayer.getInstance().getBallisticsController()`, Vector3 campos x/y/z públicos) → `g_AimCircleCenter` (PlayerPos, para render).
+- **IDs**: snapshot `g_Entities` (lock); zombies vivos con `javaId != 0` y dist 3D ≤ radio; ordenados por distancia 2D; top `cap` = MP 3 (`GameClient.client` static via `env->functions->GetStaticBooleanField`) / SP 9 (`maxBallisticsSpreadLocations`).
+- **Escritura**: `float[36]` stride 4 (`[i*4]=id, +1=x, +2=z, +3=y`) en `ballisticsSpreadData` **y** `cachedBallisticsSpreadData` (`env->functions->SetFloatArrayRegion`) + counts (`env->functions->SetIntField`). → `isSpreadTarget` sustenta `isValidTarget` y sobreviven ambos filtros.
+- **Timing**: `getSpreadData` :284-296 solo se llama para `isRangeFalloff()` (escopetas) y pisa ambos arrays → el círculo **no** aplica a escopetas (ya tienen AoE); `postUpdate` :436-440 resetea counts fresh por frame → re-inyección cada frame desde el hook de render.
+- **Render**: `RenderAimCircle()` (esp_radar.cpp, llamada en `menu.cpp` tras `RenderESP()`) dibuja el círculo naranja 48 segmentos proyectados con la fórmula del ESP (`RenderESP`: `wx=(x-y)*64-offX; wy=(x+y)*32-(z-screenZ)*192-offY; invZoom=1/fZoomFactor*scale`).
+- **`TargetEntity.javaId`**: nuevo campo capturado con `IsoMovingObject.getID()` `()I` (:349) en los 3 bloques de scan de zombies de `Update()` (getZombieList/objectList Set/IDToZombieMap).
+
+### Seguridad
+- Solo inyecta en arrays de un BallisticsController cliente y lee `g_Entities` (datos ya escaneados) → cero paquetes, cero `Core.debug`, indetectable en MP.
+- MP tope 3: `hitCount` del `AttackCollisionCheckPacket` no supera el umbral `maxProjectiles*3` de `AttackRateChecker` (AntiCheatHitWeapon.java:64-69).
+
+### Archivos
+- `esp_radar.hpp`: `TargetEntity.javaId`, `bAimCircle`, `fAimCircleRadius`, `g_AimCircleCenter` + declaraciones.
+- `esp_radar.cpp`: `getID()` en scans + `ApplyAimCircle()` + `RenderAimCircle()`.
+- `hook_opengl.cpp`: `ApplyAimCircle(env)` por frame (2 ramas).
+- `menu.cpp`: `RenderAimCircle()` tras `RenderESP()`.
+- `render.hpp`: checkbox + slider Visuals & Radar.
+- `config_store.hpp`: persistencia `bAimCircle`/`fAimCircleRadius`.
+- `version.hpp`: v0.3.24.
+- Snapshot: `KryptopzRelease.dll_v0.3.23_20260816_000102.dll`. Test pendiente: toggle ON con pistola/riffle y confirmar que los zombies dentro del círculo caen (SP todos, MP ≤3) y que no se activa AttackRateChecker; OFF restaura el disparo normal.
+
+### Fix v0.3.24: círculo anclado a la retícula y oculto al soltar el gatillo
+
+**Cambio visual**: el círculo ya **no se dibuja proyectado al suelo** (antes: 48 segmentos con la fórmula iso mundo→pantalla). Ahora se dibuja como la **retícula del arma**: un círculo en ESPACIO DE PANTALLA (`draw->AddCircle`) centrado en la posición de la retícula nativa y que **desaparece al dejar de apuntar**.
+
+- **Centro en pantalla**: `IsoCamera.getScreenLeft(0) + AimingReticle.getXA(0)` / `getScreenTop(0) + getYA(0)` (misma fórmula que IsoReticle.java:134-137). Capturado por frame en `ApplyAimCircle` → `g_AimReticleScreenX/Y`.
+- **Tamaño conservado**: `radiusPx = fAimCircleRadius * 64.0f * invZoom` (mismo factor `64px/tile` que usaba la proyección al suelo → el radio se ve "igual de grande").
+- **Visibilidad**: `IsoPlayer.isAiming()Z` capturado antes del `DeleteLocalRef(playerObj)` → `g_AimCircleVisible = bAimCircle && aiming`. El gate es el mismo que usa la retícula vanilla (`isAiming`, IsoReticle.java:122) → soltar el gatillo oculta el círculo al instante.
+- **New statics**: `s_isAimingMethod`, `s_reticleClass` (`getXA/getYA (I)I`), `s_cameraClass` (`getScreenLeft/getScreenTop (I)I`) — wrappers vía `env->functions->CallStaticIntMethod` (jni.h:419).
+- **Inyección balística** (IDs en `ballisticsSpreadData` + threshold override): **inalterada**; solo cambió el render. OFF limpia `g_AimCircleVisible`.
+- Snapshot `KryptopzRelease.dll_v0.3.24_20260816_025153.dll`. Test pendiente: apuntar → círculo centrado en la retícula (tamaño igual); soltar → desaparece.
+
+> 📌 Detalle técnico completo en el vault → [[Circulo_Mira_Kryptopz]]
+
+---
+
+## 35. Reorganización de UI y traducción a inglés (v0.3.25)
+
+Cambio **estético / UI** (sin cambios funcionales). Se reorganizaron las pestañas y se tradujeron los textos del menú a inglés:
+
+### Pestaña Player
+- **Engine Always On** (era "Motor Siempre On").
+- **Se movieron a la pestaña Items**: `Unlimited Condition` y `AutoRepair Items` (la lógica sigue en `ApplyItemRepair`, solo cambió la UI).
+- **Secciones colapsables** (un clic contrae/expande, default abiertas): "No Bad Moodles" (12 checkboxes) y "Optimal Nutrition" — vía `ImGui::CollapsingHeader(..., ImGuiTreeNodeFlags_DefaultOpen)`.
+- **Safe Teleport traducido**: "Map Teleport (click M)", "Speed (tiles/s)", ayuda "World: Shift+Left-click on the ground.\nMap M: Left-click without dragging.".
+- Se conservan **Always Headshot + Always Hit** (mecánicas distintas: críticos/daño vs precisión/no-fallar) con su slider"Headshot Chance" (`fAlwaysHeadshotChance`, probabilidad de crítico).
+
+### Pestaña Render
+- "Glow Jugadores" → **Glow Players**; "Radar Isometrico" → **Isometric Radar**; "Circulo de Mira" → **Aim Circle**; "Radio Circulo (tiles)" → **Reticle Radius (tiles)**.
+
+### Pestaña Items
+- Agregados `Unlimited Condition` + `AutoRepair Items` (trayectos nuevos, persistencia intacta).
+- "Item Filter por Categoria" → **Item Filter by Category**; "Categoria" → **Category**; "Agregar" → **Add**; "Limpiar" → **Clear**; "Sin filtro = mostrar todo" → **No filter = show all**; "Activa al menos una categoria" → **Enable at least one category**.
+- **v0.3.26**: la sección **"Item ESP Settings" ahora es colapsable** (`CollapsingHeader`, default abierto) y **los 8 checkboxes de categoría se muestran siempre** (se eliminó el gate `if (bEnableItems)`): la ventana flotante "Nearby Items (Floating)" y el filtro whitelist dependen de `bFilterXxx` aunque el ESP de cajas de suelo esté apagado. Snapshot `KryptopzRelease.dll_v0.3.26_20260816_113142.dll`.
+
+### Archivos
+- `player.hpp`: traducciones + CollapsingHeader (No Bad Moodles/Optimal Nutrition) + quitar 2 cheats.
+- `render.hpp`: 4 traducciones.
+- `items.hpp`: 2 cheats nuevos + traducción completa del filtro + sección colapsable v0.3.26 con categorías siempre visibles.
+- `version.hpp`: v0.3.26.
+- Snapshot: `KryptopzRelease.dll_v0.3.26_20260816_113142.dll`.
