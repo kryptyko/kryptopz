@@ -311,7 +311,7 @@ namespace ESPRadar {
     void ApplyAlwaysHit(JNIEnv* env);
     void ApplyMaxZoom(JNIEnv* env);
     void ApplyZombiesDontAttack(JNIEnv* env);
-    void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
+    void ApplyNoBadMoodles(JNIEnv* env);
     void ApplyOptimalNutrition(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj);
     void ApplyNoRecoil(JNIEnv* env);
      void ApplyVehicleAlwaysRun(JNIEnv* env);

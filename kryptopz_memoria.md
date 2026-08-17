@@ -556,7 +556,8 @@ Checkbox **"Zombies Ignore"** en la sección Player (`player.hpp`) → `ESPRadar
 Sección **"No Bad Moodles"** en la pestaña Player (`player.hpp`) con **12 checkboxes individuales** → `ESPRadar::bNoBadMoodlesXxx` (default `false`). Sin godmode y **indetectable en MP**.
 
 ### Cómo funciona
-- `ApplyNoBadMoodles(JNIEnv*, jclass, jobject)` en `esp_radar.cpp`, llamada desde `ESPRadar::Update()` (50ms) reutilizando `env`/`isoPlayerClass`/`localPlayerObj` ya resueltos. Early-exit si ningún toggle activo.
+- `ApplyNoBadMoodles(JNIEnv*)` en `esp_radar.cpp`. **Desde v0.3.30 se llama CADA FRAME** desde `hkWglSwapBuffers` (patrón `ApplyAlwaysDay`), no desde `Update()` (50ms): resuelve `IsoPlayer.getInstance()` intern con cache de global refs (mismo patrón que los demás `Apply*`). Early-exit si ningún toggle activo → 0 JNI en reposo.
+- **Fix flick v0.3.30**: en MP el server re-sincroniza los stats reales cada ~1s (`NetworkPlayerManager.update` con `statsUpdateLimit=1000ms` → `syncStats()` → `PlayerStatsPacket.parse` → `Stats.load` pisa todos los animados). Con el override a 50ms quedaban hasta ~3 frames de flick del moodle por sync; por frame la ventana queda a máximo 1 frame (~16ms), imperceptible.
 - Los moodles malos se derivan 100% de `CharacterStat` en `Moodle.Update()`. El cheat fuerza el stat a su mínimo (0) con `player.getStats().set(CharacterStat.X, 0.0f)` (`Stats.set` es público, Stats.java:78).
 - **"No Stress" fuerza `STRESS` + `NICOTINE_WITHDRAWAL`** porque el moodle STRESS lee `getNicotineStress()` (= suma de ambos).
 
@@ -575,11 +576,12 @@ Sección **"No Bad Moodles"** en la pestaña Player (`player.hpp`) con **12 chec
 - Moodles NO cubiertos (dependen de BodyDamage/temperatura/peso/cadáveres/edificio): HYPERTHERMIA/HYPOTHERMIA, INJURED, HAS_A_COLD, BLEEDING, NOXIOUS_SMELL, HEAVY_LOAD, CANT_SPRINT.
 
 ### Archivos
-- `esp_radar.hpp`: 12 flags + declaración `ApplyNoBadMoodles(JNIEnv*, jclass, jobject)`.
-- `esp_radar.cpp`: implementación (cache statics + `set(0)`) + llamada en `Update()`.
+- `esp_radar.hpp`: 12 flags + declaración `ApplyNoBadMoodles(JNIEnv*)`.
+- `esp_radar.cpp`: implementación self-contained (resolve IsoPlayer.getInstance + CharacterStat statics + `set(0)`).
+- `hook_opengl.cpp`: llamada por frame junto a `ApplyAlwaysDay` (2 ramas).
 - `player.hpp`: sección "No Bad Moodles".
 - `config_store.hpp`: persistencia `bNoBadMoodles<Stat>` (12 claves).
-- `version.hpp`: v0.3.9.
+- `version.hpp`: v0.3.30.
 
 > 📌 Detalle técnico completo en el vault → [[No_Bad_Moodles_Kryptopz]]
 

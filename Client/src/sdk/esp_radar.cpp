@@ -292,8 +292,9 @@ namespace ESPRadar {
 
         g_JNIDebug.playerInstanceValid = true;
 
-        // No Bad Moodles: mantener los stats elegidos en 0 cada ciclo (50ms).
-        ApplyNoBadMoodles(env, isoPlayerClass, localPlayerObj);
+        // Nota: No Bad Moodles ya no se llama desde aqui (50ms). Paso a por-frame
+        // desde hkWglSwapBuffers (patron ApplyAlwaysDay) para cerrar el flick que
+        // producia el re-sync ~1s del server (PlayerStatsPacket -> Stats.load).
 
         // Optimal Calories / Weight: mantener la nutricion en valores optimos (50ms).
         ApplyOptimalNutrition(env, isoPlayerClass, localPlayerObj);
@@ -3278,14 +3279,19 @@ namespace ESPRadar {
     // No Bad Moodles: fuerza los CharacterStat que alimentan los moodles malos a
     // su minimo (0) mientras el toggle individual este activo. Los moodles se
     // derivan 100% de estos stats en Moodle.Update(), asi que forzarlos a 0 hace
-    // que el moodle no aparezca. Se llama desde Update() (50ms), que ya tiene el
-    // IsoPlayer local resuelto. Indetectable: los stats los calcula el cliente y
-    // el servidor solo sincroniza BodyDamage.ZOMBIE_INFECTION.
-    void ApplyNoBadMoodles(JNIEnv* env, jclass isoPlayerClass, jobject localPlayerObj) {
-        if (env == nullptr || isoPlayerClass == nullptr || localPlayerObj == nullptr)
+    // que el moodle no aparezca. Se llama CADA FRAME desde hkWglSwapBuffers (patron
+    // ApplyAlwaysDay): en MP el server re-sincroniza los stats reales ~1s via
+    // PlayerStatsPacket (NetworkPlayerManager.syncStats -> Stats.load), pisando los
+    // 0 forzados. A 50ms habia hasta ~3 frames de flick del moodle por sync; por
+    // frame la ventana queda a maximo 1 frame (~16ms), imperceptible.
+    // Indetectable: los stats los calcula el cliente y el servidor solo sincroniza
+    // BodyDamage.ZOMBIE_INFECTION.
+    void ApplyNoBadMoodles(JNIEnv* env) {
+        if (env == nullptr)
             return;
 
-        // Early-exit rapido: si ningun toggle esta activo no hacer JNI.
+        // Early-exit rapido: si ningun toggle esta activo no hacer JNI (0 overhead
+        // por frame, mismo patron que los demas Apply*).
         if (!bNoBadMoodlesPanic && !bNoBadMoodlesStress && !bNoBadMoodlesBoredom
             && !bNoBadMoodlesUnhappiness && !bNoBadMoodlesDrunk && !bNoBadMoodlesDiscomfort
             && !bNoBadMoodlesTired && !bNoBadMoodlesHungry && !bNoBadMoodlesThirsty
@@ -3294,10 +3300,12 @@ namespace ESPRadar {
         }
 
         // Blindaje: libera todos los local refs de este frame al salir.
-        // Nota: se llama desde Update() que ya tiene su propio frame; anidar frames es valido.
+        // Nota: se llama desde hkWglSwapBuffers fuera del frame de Update(); anidar frames es valido.
         JNILocalFrameGuard frameGuard(env);
 
         // Cachear clases y fieldIDs (static refs OK: se usa en el hilo Java de render).
+        static jclass s_isoPlayerClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
         static jclass s_charStatClass = nullptr;
         static jmethodID s_getStatsMethod = nullptr;
         static jclass s_statsClass = nullptr;
@@ -3316,6 +3324,26 @@ namespace ESPRadar {
         static jfieldID s_wetnessField = nullptr;
         static jfieldID s_sicknessField = nullptr;
 
+        // Resolver una sola vez el IsoPlayer + CharacterStat (global refs).
+        if (s_isoPlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                return;
+            }
+            s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+        if (s_getInstanceMethod == nullptr) {
+            s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+            if (env->ExceptionCheck( ) || s_getInstanceMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getInstanceMethod = nullptr;
+            }
+        }
+        if (s_getInstanceMethod == nullptr)
+            return;
+
         if (s_charStatClass == nullptr) {
             jclass localClass = FindClassSafe(env, "zombie/characters/CharacterStat");
             if (localClass == nullptr) {
@@ -3327,7 +3355,7 @@ namespace ESPRadar {
         }
 
         if (s_getStatsMethod == nullptr) {
-            s_getStatsMethod = env->GetMethodID(isoPlayerClass, "getStats", "()Lzombie/characters/Stats;");
+            s_getStatsMethod = env->GetMethodID(s_isoPlayerClass, "getStats", "()Lzombie/characters/Stats;");
             if (env->ExceptionCheck( ) || s_getStatsMethod == nullptr) {
                 env->ExceptionClear( );
                 s_getStatsMethod = nullptr;
@@ -3336,9 +3364,16 @@ namespace ESPRadar {
         if (s_getStatsMethod == nullptr)
             return;
 
+        jobject localPlayerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck( ) || localPlayerObj == nullptr) {
+            env->ExceptionClear( );
+            return;
+        }
+
         jobject statsObj = env->CallObjectMethod(localPlayerObj, s_getStatsMethod);
         if (env->ExceptionCheck( ) || statsObj == nullptr) {
             env->ExceptionClear( );
+            env->DeleteLocalRef(localPlayerObj);
             return;
         }
 
@@ -3426,6 +3461,7 @@ namespace ESPRadar {
             setStat(s_sicknessField);
 
         env->DeleteLocalRef(statsObj);
+        env->DeleteLocalRef(localPlayerObj);
     }
 
     // Optimal Calories / Weight: mantiene la nutricion del jugador local en valores
