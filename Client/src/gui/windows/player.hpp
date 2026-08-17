@@ -85,8 +85,6 @@ inline void RenderPlayer( ) {
             if (ImGui::Checkbox("No Recoil", &ESPRadar::bNoRecoil)) {
                 // Now handled in hook_opengl.cpp (ApplyNoRecoil)
             }
-            if (ESPRadar::bAlwaysHeadshot)
-                ImGui::SliderFloat("Headshot Chance", &ESPRadar::fAlwaysHeadshotChance, 0.0f, 100.0f, "%.0f%%");
             if (ImGui::Checkbox("Night Vision", &checkbox[5])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setWearingNightVisionGoggles", checkbox[5]);
             }

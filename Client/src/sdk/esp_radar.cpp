@@ -331,23 +331,21 @@ namespace ESPRadar {
         }
 
         // Always Headshot cheat: force critical hit on local player via JNI.
-        // La probabilidad la controla el slider (0-100%). Se decide por golpe, no por tick:
-        // el flag solo se escribe en los bordes del swing (idle o inicio de la animacion),
-        // nunca durante el swing, para no interrumpir la animacion del golpe.
+        // Siempre 100% (critica fija): el flag solo se escribe en los bordes del swing
+        // (idle o inicio de la animacion), nunca durante el swing, para no interrumpir
+        // la animacion del golpe.
         if (bAlwaysHeadshot) {
             jmethodID setCriticalHitMethod = env->GetMethodID(isoPlayerClass, "setCriticalHit", "(Z)V");
             jmethodID isAttackAnimMethod = env->GetMethodID(isoPlayerClass, "isPerformingAttackAnimation", "()Z");
             if (!checkException("GetMethodID setCriticalHit/isPerformingAttackAnimation")
                 && setCriticalHitMethod != nullptr && isAttackAnimMethod != nullptr) {
-                static std::mt19937 rng(static_cast<unsigned>(GetTickCount( )));
-                static std::uniform_int_distribution<int> dist(0, 99);
                 static bool bLastAttacking = false;
                 static jboolean lastCrit = (jboolean)1;
 
                 bool attacking = env->CallBooleanMethod(localPlayerObj, isAttackAnimMethod) != 0;
                 if (!attacking) {
-                    // Idle: decidir el valor para el proximo golpe y aplicarlo (estable).
-                    lastCrit = dist(rng) < static_cast<int>(fAlwaysHeadshotChance) ? (jboolean)1 : (jboolean)0;
+                    // Idle: fijar critica y aplicarla (estable) para el proximo golpe.
+                    lastCrit = (jboolean)1;
                     env->CallVoidMethod(localPlayerObj, setCriticalHitMethod, lastCrit);
                     bLastAttacking = false;
                 } else if (!bLastAttacking) {

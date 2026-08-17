@@ -145,7 +145,6 @@ namespace ESPRadar {
     inline bool bGodMode = false;
     inline bool bHealthCheat = false;
     inline bool bAlwaysHeadshot = false;
-    inline float fAlwaysHeadshotChance = 100.0f;
     inline bool bVision360 = false;
     inline bool bAlwaysDay = false;
     inline bool bAlwaysHit = false;

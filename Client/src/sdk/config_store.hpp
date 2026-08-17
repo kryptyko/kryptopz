@@ -68,7 +68,6 @@ namespace KryptopzConfig {
         else if (key == "bGodMode") bGodMode = bv;
         else if (key == "bHealthCheat") bHealthCheat = bv;
         else if (key == "bAlwaysHeadshot") bAlwaysHeadshot = bv;
-        else if (key == "fAlwaysHeadshotChance") fAlwaysHeadshotChance = std::stof(value);
         else if (key == "bVision360") bVision360 = bv;
         else if (key == "bAlwaysDay") bAlwaysDay = bv;
         else if (key == "bAlwaysHit") bAlwaysHit = bv;
@@ -205,7 +204,6 @@ namespace KryptopzConfig {
         file << "bGodMode=" << (bGodMode ? "1" : "0") << "\n";
         file << "bHealthCheat=" << (bHealthCheat ? "1" : "0") << "\n";
         file << "bAlwaysHeadshot=" << (bAlwaysHeadshot ? "1" : "0") << "\n";
-        file << "fAlwaysHeadshotChance=" << fAlwaysHeadshotChance << "\n";
         file << "bVision360=" << (bVision360 ? "1" : "0") << "\n";
         file << "bAlwaysDay=" << (bAlwaysDay ? "1" : "0") << "\n";
         file << "bAlwaysHit=" << (bAlwaysHit ? "1" : "0") << "\n";
