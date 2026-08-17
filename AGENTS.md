@@ -93,6 +93,7 @@ Cada vez que se modifique código C++ del cliente, seguir **siempre** este ciclo
 4. **Actualizar la memoria** (siempre, no opcional):
    - Si el cambio es **funcional relevante**, **crear o actualizar la nota individual** del feature en el vault (`F:\memoria\memoria\`, ver "Memorias Individuales por Feature").
    - Actualizar el **resumen + Wikilink** en `kryptopz_memoria.md` (workspace).
+5. **Commitear en git (SIEMPRE, no preguntar)** con mensaje en inglés/estilo de los commits anteriores, incluyendo fuentes + memoria + binarios build (.obj) + snapshot. **NO** commitear archivos accidentales (p.ej. `tools/license/Nuevo documento de texto.txt`).
 
 ## Comandos Útiles
 | Acción | Comando |
@@ -111,6 +112,7 @@ Cada vez que se modifique código C++ del cliente, seguir **siempre** este ciclo
 4. **Toda la config se persiste** en `kryptopz_config.cfg` (ver `Client/src/sdk/config_store.hpp` y `kryptopz_memoria.md` §11-12). Los toggles nuevos deben persistirse.
 5. **No añadir comentarios al código** salvo que el usuario lo pida o el bloque lo justifique (el proyecto tiene comentarios en español, mantener ese estilo si se agregan).
 6. **Compilar y archivar** tras cada cambio de código (ver Workflow de Código). Nunca entregar un build sin compilar.
+7. **Commitear SIEMPRE** tras cada change funcional (ver Workflow de Código paso 5), sin preguntar al usuario. Nunca terminar una tarea con cambios sin commitear.
 
 ## Al Finalizar una Sesión
 1. Resume los hallazgos clave en una nota del vault (o actualiza una existente).
