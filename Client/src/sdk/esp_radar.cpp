@@ -3687,6 +3687,33 @@ namespace ESPRadar {
         static jobject s_syncItemFieldsEnumObj = nullptr;
         static jclass s_objClass = nullptr;
 
+        // [NO-JAM integrado] Arma jammed siempre disparable + nunca se atasca.
+        static jclass s_handWeaponClass = nullptr;
+        static jmethodID s_setJammedMethod = nullptr;
+        static jmethodID s_setJamGunChanceMethod = nullptr;
+        static jmethodID s_getJamGunChanceMethod = nullptr;
+        static jmethodID s_getFullTypeWeaponMethod = nullptr;
+        static std::unordered_map<std::string, jfloat> s_origJamChance;
+        static jobject s_lastWeaponGlobal = nullptr;
+        static std::string s_lastWeaponKey = "";
+
+        // Transicion OFF: restaurar jamGunChance original del ultimo arma tocada.
+        if (!bUnlimitedAmmo && s_wasOn) {
+            if (s_lastWeaponGlobal != nullptr) {
+                auto it = s_origJamChance.find(s_lastWeaponKey);
+                if (it != s_origJamChance.end() && s_setJamGunChanceMethod != nullptr) {
+                    env->CallVoidMethod(s_lastWeaponGlobal, s_setJamGunChanceMethod, it->second);
+                    env->ExceptionClear();
+                }
+                env->DeleteGlobalRef(s_lastWeaponGlobal);
+                s_lastWeaponGlobal = nullptr;
+            }
+            s_origJamChance.clear();
+            s_lastWeaponKey = "";
+            s_wasOn = false;
+            return;
+        }
+
         if (s_isoPlayerClass == nullptr) {
             jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
             if (localClass == nullptr) {
@@ -3879,6 +3906,81 @@ namespace ESPRadar {
                             env->DeleteLocalRef(connObj);
                         }
                     }
+                }
+            }
+
+            // [NO-JAM integrado] Arma jammed siempre disparable + nunca se atasca.
+            // setJamGunChance(0) corto-circuita checkJam() (HandWeapon.checkJam chance==0
+            // -> return false, sin roll) y setJammed(false) desatasca un jam ya existente.
+            // Cabalga sobre Unlimited Ammo (sin toggle nuevo). Indetectable: jamGunChance
+            // no viaja en SyncHandWeaponFieldsPacket.
+            if (bUnlimitedAmmo) {
+                if (s_handWeaponClass == nullptr) {
+                    jclass localClass = FindClassSafe(env, "zombie/inventory/types/HandWeapon");
+                    if (localClass != nullptr) {
+                        s_handWeaponClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                        env->DeleteLocalRef(localClass);
+                    } else {
+                        env->ExceptionClear();
+                    }
+                }
+                if (s_handWeaponClass != nullptr) {
+                    if (s_setJammedMethod == nullptr) {
+                        s_setJammedMethod = env->GetMethodID(s_handWeaponClass, "setJammed", "(Z)V");
+                        s_setJamGunChanceMethod = env->GetMethodID(s_handWeaponClass, "setJamGunChance", "(F)V");
+                        s_getJamGunChanceMethod = env->GetMethodID(s_handWeaponClass, "getJamGunChance", "()F");
+                        s_getFullTypeWeaponMethod = env->GetMethodID(s_handWeaponClass, "getFullType", "()Ljava/lang/String;");
+                        env->ExceptionClear();
+                    }
+                }
+
+                if (s_setJammedMethod != nullptr && s_setJamGunChanceMethod != nullptr) {
+                    std::string weaponKey = "";
+                    if (s_getFullTypeWeaponMethod != nullptr) {
+                        jstring ftStr = (jstring)env->CallObjectMethod(weaponObj, s_getFullTypeWeaponMethod);
+                        if (!env->ExceptionCheck() && ftStr != nullptr) {
+                            const char* cFt = env->GetStringUTFChars(ftStr, nullptr);
+                            if (cFt != nullptr) {
+                                weaponKey = cFt;
+                                env->ReleaseStringUTFChars(ftStr, cFt);
+                            }
+                            env->DeleteLocalRef(ftStr);
+                        } else {
+                            env->ExceptionClear();
+                        }
+                    }
+
+                    // Al cambiar de arma en mano, restaurar la anterior antes de cachear la nueva.
+                    if (s_lastWeaponGlobal != nullptr && s_lastWeaponKey != weaponKey) {
+                        auto it = s_origJamChance.find(s_lastWeaponKey);
+                        if (it != s_origJamChance.end()) {
+                            env->CallVoidMethod(s_lastWeaponGlobal, s_setJamGunChanceMethod, it->second);
+                            env->ExceptionClear();
+                        }
+                        env->DeleteGlobalRef(s_lastWeaponGlobal);
+                        s_lastWeaponGlobal = nullptr;
+                        s_lastWeaponKey = "";
+                    }
+
+                    // Cachear el original la primera vez que se ve este arma en ON.
+                    if (s_origJamChance.find(weaponKey) == s_origJamChance.end()) {
+                        jfloat orig = s_getJamGunChanceMethod != nullptr
+                            ? env->CallFloatMethod(weaponObj, s_getJamGunChanceMethod) : (jfloat)5.0F;
+                        env->ExceptionClear();
+                        s_origJamChance[weaponKey] = orig;
+                    }
+
+                    // Desatascar + prevenir futuros jams.
+                    env->CallVoidMethod(weaponObj, s_setJammedMethod, (jboolean)0);
+                    env->ExceptionClear();
+                    env->CallVoidMethod(weaponObj, s_setJamGunChanceMethod, (jfloat)0.0F);
+                    env->ExceptionClear();
+
+                    if (s_lastWeaponGlobal == nullptr) {
+                        s_lastWeaponGlobal = env->NewGlobalRef(weaponObj);
+                        env->ExceptionClear();
+                    }
+                    s_lastWeaponKey = weaponKey;
                 }
             }
         }

@@ -80,7 +80,8 @@ inline void RenderPlayer( ) {
                 // Now handled in hook_opengl.cpp (ApplyVehicleAlwaysRun)
             }
             if (ImGui::Checkbox("Unlimited Ammo", &ESPRadar::bUnlimitedAmmo)) {
-                // Now handled in hook_opengl.cpp (ApplyUnlimitedAmmo)
+                // Now handled in hook_opengl.cpp (ApplyUnlimitedAmmo). Tambien incluye
+                // NO-JAM integrado: el arma jammed siempre dispara y nunca se atasca.
             }
             if (ImGui::Checkbox("No Recoil", &ESPRadar::bNoRecoil)) {
                 // Now handled in hook_opengl.cpp (ApplyNoRecoil)
