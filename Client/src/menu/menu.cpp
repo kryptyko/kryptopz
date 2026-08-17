@@ -65,6 +65,9 @@ namespace Menu {
         // Render Screen ESP Overlay
         ESPRadar::RenderESP();
 
+        // Render Aim Circle (Circulo de Mira)
+        ESPRadar::RenderAimCircle();
+
         // Render 2D Minimap Radar
         ESPRadar::RenderRadar();
 

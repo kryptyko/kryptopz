@@ -105,6 +105,8 @@ namespace KryptopzConfig {
 
         else if (key == "bTeleportArm") bTeleportArm = bv;
         else if (key == "fTeleportSpeed") fTeleportSpeed = std::stof(value);
+        else if (key == "bAimCircle") bAimCircle = bv;
+        else if (key == "fAimCircleRadius") fAimCircleRadius = std::stof(value);
 
         else if (key == "bEnableRadar") bEnableRadar = bv;
         else if (key == "bRadarMinimized") bRadarMinimized = bv;
@@ -240,6 +242,8 @@ namespace KryptopzConfig {
 
         file << "bTeleportArm=" << (bTeleportArm ? "1" : "0") << "\n";
         file << "fTeleportSpeed=" << fTeleportSpeed << "\n";
+        file << "bAimCircle=" << (bAimCircle ? "1" : "0") << "\n";
+        file << "fAimCircleRadius=" << fAimCircleRadius << "\n";
 
         file << "\n[Visuals]\n";
         file << "bEnableRadar=" << (bEnableRadar ? "1" : "0") << "\n";

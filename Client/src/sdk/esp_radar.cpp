@@ -481,6 +481,7 @@ namespace ESPRadar {
                                         jmethodID zGetZ = env->GetMethodID(isoZombieClass, "getZ", "()F");
                                         jmethodID zGetHealth = env->GetMethodID(isoZombieClass, "getHealth", "()F");
                                         jmethodID zIsDead = env->GetMethodID(isoZombieClass, "isDead", "()Z");
+                                        jmethodID zGetID = env->GetMethodID(isoZombieClass, "getID", "()I");
                                         checkException("GetMethodID IsoZombie getters");
 
                                         for (int i = 0; i < count; ++i) {
@@ -503,6 +504,9 @@ namespace ESPRadar {
                                                 float zhealth = (zGetHealth != nullptr) ? env->CallFloatMethod(zombieObj, zGetHealth) : 1.0f;
                                                 checkException("CallFloatMethod getHealth (Zombie)");
 
+                                                int zid = (zGetID != nullptr) ? env->CallIntMethod(zombieObj, zGetID) : 0;
+                                                checkException("CallIntMethod getID (Zombie)");
+
                                                 float dx = zx - px;
                                                 float dy = zy - py;
                                                 float dist = std::sqrt(dx * dx + dy * dy);
@@ -513,6 +517,7 @@ namespace ESPRadar {
                                                     ent.y = zy;
                                                     ent.z = zz;
                                                     ent.health = zhealth;
+                                                    ent.javaId = zid;
                                                     ent.isZombie = true;
                                                     ent.isPlayer = false;
                                                     ent.isDead = false;
@@ -551,6 +556,7 @@ namespace ESPRadar {
                                         jmethodID zGetZ = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getZ", "()F") : nullptr;
                                         jmethodID zGetHealth = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getHealth", "()F") : nullptr;
                                         jmethodID zIsDead = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "isDead", "()Z") : nullptr;
+                                        jmethodID zGetID = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getID", "()I") : nullptr;
                                         checkException("GetMethodID IsoZombie getters (Set)");
 
                                         for (jsize i = 0; i < objCount; i++) {
@@ -574,6 +580,9 @@ namespace ESPRadar {
                                                     float zhealth = (zGetHealth != nullptr) ? env->CallFloatMethod(obj, zGetHealth) : 1.0f;
                                                     checkException("CallFloatMethod getHealth (Set)");
 
+                                                    int zid = (zGetID != nullptr) ? env->CallIntMethod(obj, zGetID) : 0;
+                                                    checkException("CallIntMethod getID (Set)");
+
                                                     // Avoid duplicates if already added from zombieList
                                                     bool exists = false;
                                                     for (const auto& existing : newEntities) {
@@ -594,6 +603,7 @@ namespace ESPRadar {
                                                             ent.y = zy;
                                                             ent.z = zz;
                                                             ent.health = zhealth;
+                                                            ent.javaId = zid;
                                                             ent.isZombie = true;
                                                             ent.isPlayer = false;
                                                             ent.isDead = false;
@@ -638,6 +648,7 @@ namespace ESPRadar {
                                             jmethodID zGetZ = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getZ", "()F") : nullptr;
                                             jmethodID zGetHealth = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getHealth", "()F") : nullptr;
                                             jmethodID zIsDead = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "isDead", "()Z") : nullptr;
+                                            jmethodID zGetID = (isoZombieClass != nullptr) ? env->GetMethodID(isoZombieClass, "getID", "()I") : nullptr;
                                             checkException("GetMethodID IsoZombie getters (IDToZombieMap)");
 
                                             for (jsize i = 0; i < objCount; i++) {
@@ -661,6 +672,9 @@ namespace ESPRadar {
                                                         float zhealth = (zGetHealth != nullptr) ? env->CallFloatMethod(obj, zGetHealth) : 1.0f;
                                                         checkException("CallFloatMethod getHealth (IDToZombieMap)");
 
+                                                        int zid = (zGetID != nullptr) ? env->CallIntMethod(obj, zGetID) : 0;
+                                                        checkException("CallIntMethod getID (IDToZombieMap)");
+
                                                         // Avoid duplicates
                                                         bool exists = false;
                                                         for (const auto& existing : newEntities) {
@@ -681,6 +695,7 @@ namespace ESPRadar {
                                                                 ent.y = zy;
                                                                 ent.z = zz;
                                                                 ent.health = zhealth;
+                                                                ent.javaId = zid;
                                                                 ent.isZombie = true;
                                                                 ent.isPlayer = false;
                                                                 ent.isDead = false;
@@ -4805,6 +4820,434 @@ namespace ESPRadar {
         if (nightObj != nullptr) env->DeleteLocalRef(nightObj);
         if (ambientObj != nullptr) env->DeleteLocalRef(ambientObj);
         env->DeleteLocalRef(climateManagerObj);
+    }
+
+    // Circulo de Mira (v0.3.23): guarda el centro del circulo (getIsoAimingPosition)
+    // e inyecta los IDs de los zombies dentro del radio en BallisticsController
+    // ballisticsSpreadData/cached (stride 4, solo el ID en [i*4]) para que el filtro
+    // isValidTarget (isSpreadTarget/isCachedSpreadTarget) de processBallisticsTargets
+    // (CombatManager:2235) y calculateHitInfoList (:2400) los mantenga en el hitList.
+    // Ademas eleva CombatConfig BALLISTICS_CONTROLLER_DISTANCE_THRESHOLD al radio del
+    // circulo (gate inicial isHittableBallisticsTarget, CombatManager:2111): sin esto,
+    // los zombies del circulo a >2.75 tiles del reticulado ni siquiera serian candidatos.
+    // SP: top 9 (maxBallisticsSpreadLocations). MP: top 3 para no activar AttackRateChecker.
+    void ApplyAimCircle(JNIEnv* env) {
+        if (env == nullptr)
+            return;
+
+        static bool s_wasOn = false;
+        if (!bAimCircle && !s_wasOn)
+            return;
+
+        JNILocalFrameGuard frameGuard(env);
+
+        static jclass s_isoPlayerClass = nullptr;
+        static jmethodID s_getInstanceMethod = nullptr;
+        static jmethodID s_getBallisticsControllerMethod = nullptr;
+        static jclass s_ballisticsClass = nullptr;
+        static jmethodID s_getIsoAimingPositionMethod = nullptr;
+        static jfieldID s_spreadField = nullptr;
+        static jfieldID s_cachedSpreadField = nullptr;
+        static jfieldID s_numberOfSpreadField = nullptr;
+        static jfieldID s_cachedNumberOfSpreadField = nullptr;
+        static jclass s_vec3Class = nullptr;
+        static jfieldID s_vecXField = nullptr;
+        static jfieldID s_vecYField = nullptr;
+        static jfieldID s_vecZField = nullptr;
+        static jclass s_combatManagerClass = nullptr;
+        static jclass s_combatConfigClass = nullptr;
+        static jclass s_combatConfigKeyClass = nullptr;
+        static jmethodID s_cmGetInstanceMethod = nullptr;
+        static jmethodID s_getCombatConfigMethod = nullptr;
+        static jmethodID s_configSetMethod = nullptr;
+        static jmethodID s_configGetMethod = nullptr;
+        static jfieldID s_thresholdField = nullptr;
+        static jclass s_gameClientClass = nullptr;
+        static jfieldID s_clientField = nullptr;
+        static jmethodID s_isAimingMethod = nullptr;
+        static jclass s_reticleClass = nullptr;
+        static jmethodID s_reticleGetXAMethod = nullptr;
+        static jmethodID s_reticleGetYAMethod = nullptr;
+        static jclass s_cameraClass = nullptr;
+        static jmethodID s_cameraScreenLeftMethod = nullptr;
+        static jmethodID s_cameraScreenTopMethod = nullptr;
+        static float s_originalThreshold = 2.75f;
+
+        auto resolveClasses = [&]() -> bool {
+            if (s_isoPlayerClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/characters/IsoPlayer");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_isoPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_isoPlayerClass == nullptr) return false;
+            }
+            if (s_getInstanceMethod == nullptr) {
+                s_getInstanceMethod = env->GetStaticMethodID(s_isoPlayerClass, "getInstance", "()Lzombie/characters/IsoPlayer;");
+                if (env->ExceptionCheck() || s_getInstanceMethod == nullptr) { env->ExceptionClear(); s_getInstanceMethod = nullptr; return false; }
+            }
+            if (s_getBallisticsControllerMethod == nullptr) {
+                jclass charClass = FindClassSafe(env, "zombie/characters/IsoGameCharacter");
+                if (charClass == nullptr) { env->ExceptionClear(); return false; }
+                s_getBallisticsControllerMethod = env->GetMethodID(charClass, "getBallisticsController", "()Lzombie/core/physics/BallisticsController;");
+                env->DeleteLocalRef(charClass);
+                if (env->ExceptionCheck() || s_getBallisticsControllerMethod == nullptr) { env->ExceptionClear(); s_getBallisticsControllerMethod = nullptr; return false; }
+            }
+            if (s_ballisticsClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/core/physics/BallisticsController");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_ballisticsClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_ballisticsClass == nullptr) return false;
+            }
+            if (s_getIsoAimingPositionMethod == nullptr) {
+                s_getIsoAimingPositionMethod = env->GetMethodID(s_ballisticsClass, "getIsoAimingPosition", "()Lzombie/iso/Vector3;");
+                if (env->ExceptionCheck() || s_getIsoAimingPositionMethod == nullptr) { env->ExceptionClear(); s_getIsoAimingPositionMethod = nullptr; return false; }
+            }
+            if (s_spreadField == nullptr) {
+                s_spreadField = env->GetFieldID(s_ballisticsClass, "ballisticsSpreadData", "[F");
+                if (env->ExceptionCheck() || s_spreadField == nullptr) { env->ExceptionClear(); s_spreadField = nullptr; return false; }
+            }
+            if (s_cachedSpreadField == nullptr) {
+                s_cachedSpreadField = env->GetFieldID(s_ballisticsClass, "cachedBallisticsSpreadData", "[F");
+                if (env->ExceptionCheck() || s_cachedSpreadField == nullptr) { env->ExceptionClear(); s_cachedSpreadField = nullptr; return false; }
+            }
+            if (s_numberOfSpreadField == nullptr) {
+                s_numberOfSpreadField = env->GetFieldID(s_ballisticsClass, "numberOfSpreadData", "I");
+                if (env->ExceptionCheck() || s_numberOfSpreadField == nullptr) { env->ExceptionClear(); s_numberOfSpreadField = nullptr; return false; }
+            }
+            if (s_cachedNumberOfSpreadField == nullptr) {
+                s_cachedNumberOfSpreadField = env->GetFieldID(s_ballisticsClass, "cachedNumberOfSpreadData", "I");
+                if (env->ExceptionCheck() || s_cachedNumberOfSpreadField == nullptr) { env->ExceptionClear(); s_cachedNumberOfSpreadField = nullptr; return false; }
+            }
+            if (s_vec3Class == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/Vector3");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_vec3Class = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_vec3Class == nullptr) return false;
+            }
+            if (s_vecXField == nullptr) {
+                s_vecXField = env->GetFieldID(s_vec3Class, "x", "F");
+                if (env->ExceptionCheck() || s_vecXField == nullptr) { env->ExceptionClear(); s_vecXField = nullptr; return false; }
+            }
+            if (s_vecYField == nullptr) {
+                s_vecYField = env->GetFieldID(s_vec3Class, "y", "F");
+                if (env->ExceptionCheck() || s_vecYField == nullptr) { env->ExceptionClear(); s_vecYField = nullptr; return false; }
+            }
+            if (s_vecZField == nullptr) {
+                s_vecZField = env->GetFieldID(s_vec3Class, "z", "F");
+                if (env->ExceptionCheck() || s_vecZField == nullptr) { env->ExceptionClear(); s_vecZField = nullptr; return false; }
+            }
+            if (s_combatManagerClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/CombatManager");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_combatManagerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_combatManagerClass == nullptr) return false;
+            }
+            if (s_cmGetInstanceMethod == nullptr) {
+                s_cmGetInstanceMethod = env->GetStaticMethodID(s_combatManagerClass, "getInstance", "()Lzombie/CombatManager;");
+                if (env->ExceptionCheck() || s_cmGetInstanceMethod == nullptr) { env->ExceptionClear(); s_cmGetInstanceMethod = nullptr; return false; }
+            }
+            if (s_getCombatConfigMethod == nullptr) {
+                s_getCombatConfigMethod = env->GetMethodID(s_combatManagerClass, "getCombatConfig", "()Lzombie/combat/CombatConfig;");
+                if (env->ExceptionCheck() || s_getCombatConfigMethod == nullptr) { env->ExceptionClear(); s_getCombatConfigMethod = nullptr; return false; }
+            }
+            if (s_combatConfigClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/combat/CombatConfig");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_combatConfigClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_combatConfigClass == nullptr) return false;
+            }
+            if (s_configSetMethod == nullptr) {
+                s_configSetMethod = env->GetMethodID(s_combatConfigClass, "set", "(Lzombie/combat/CombatConfigKey;F)V");
+                if (env->ExceptionCheck() || s_configSetMethod == nullptr) { env->ExceptionClear(); s_configSetMethod = nullptr; return false; }
+            }
+            if (s_configGetMethod == nullptr) {
+                s_configGetMethod = env->GetMethodID(s_combatConfigClass, "get", "(Lzombie/combat/CombatConfigKey;)F");
+                if (env->ExceptionCheck() || s_configGetMethod == nullptr) { env->ExceptionClear(); s_configGetMethod = nullptr; return false; }
+            }
+            if (s_combatConfigKeyClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/combat/CombatConfigKey");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_combatConfigKeyClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_combatConfigKeyClass == nullptr) return false;
+            }
+            if (s_thresholdField == nullptr) {
+                s_thresholdField = env->GetStaticFieldID(
+                    s_combatConfigKeyClass, "BALLISTICS_CONTROLLER_DISTANCE_THRESHOLD", "Lzombie/combat/CombatConfigKey;"
+                );
+                if (env->ExceptionCheck() || s_thresholdField == nullptr) { env->ExceptionClear(); s_thresholdField = nullptr; return false; }
+            }
+            if (s_gameClientClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/network/GameClient");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_gameClientClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_gameClientClass == nullptr) return false;
+            }
+            if (s_clientField == nullptr) {
+                s_clientField = env->GetStaticFieldID(s_gameClientClass, "client", "Z");
+                if (env->ExceptionCheck() || s_clientField == nullptr) { env->ExceptionClear(); s_clientField = nullptr; return false; }
+            }
+            if (s_isAimingMethod == nullptr) {
+                s_isAimingMethod = env->GetMethodID(s_isoPlayerClass, "isAiming", "()Z");
+                if (env->ExceptionCheck() || s_isAimingMethod == nullptr) { env->ExceptionClear(); s_isAimingMethod = nullptr; return false; }
+            }
+            if (s_reticleClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/input/AimingReticle");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_reticleClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_reticleClass == nullptr) return false;
+            }
+            if (s_reticleGetXAMethod == nullptr) {
+                s_reticleGetXAMethod = env->GetStaticMethodID(s_reticleClass, "getXA", "(I)I");
+                if (env->ExceptionCheck() || s_reticleGetXAMethod == nullptr) { env->ExceptionClear(); s_reticleGetXAMethod = nullptr; return false; }
+            }
+            if (s_reticleGetYAMethod == nullptr) {
+                s_reticleGetYAMethod = env->GetStaticMethodID(s_reticleClass, "getYA", "(I)I");
+                if (env->ExceptionCheck() || s_reticleGetYAMethod == nullptr) { env->ExceptionClear(); s_reticleGetYAMethod = nullptr; return false; }
+            }
+            if (s_cameraClass == nullptr) {
+                jclass localClass = FindClassSafe(env, "zombie/iso/IsoCamera");
+                if (localClass == nullptr) { env->ExceptionClear(); return false; }
+                s_cameraClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+                env->DeleteLocalRef(localClass);
+                if (s_cameraClass == nullptr) return false;
+            }
+            if (s_cameraScreenLeftMethod == nullptr) {
+                s_cameraScreenLeftMethod = env->GetStaticMethodID(s_cameraClass, "getScreenLeft", "(I)I");
+                if (env->ExceptionCheck() || s_cameraScreenLeftMethod == nullptr) { env->ExceptionClear(); s_cameraScreenLeftMethod = nullptr; return false; }
+            }
+            if (s_cameraScreenTopMethod == nullptr) {
+                s_cameraScreenTopMethod = env->GetStaticMethodID(s_cameraClass, "getScreenTop", "(I)I");
+                if (env->ExceptionCheck() || s_cameraScreenTopMethod == nullptr) { env->ExceptionClear(); s_cameraScreenTopMethod = nullptr; return false; }
+            }
+            return true;
+        };
+
+        if (!resolveClasses()) {
+            s_wasOn = false;
+            g_AimCircleCenter.valid = false;
+            return;
+        }
+
+        jobject playerObj = env->CallStaticObjectMethod(s_isoPlayerClass, s_getInstanceMethod);
+        if (env->ExceptionCheck() || playerObj == nullptr) {
+            env->ExceptionClear();
+            s_wasOn = false;
+            g_AimCircleCenter.valid = false;
+            g_AimCircleVisible = false;
+            return;
+        }
+
+        // Estado de apuntado del jugador local (mismo gate de visibilidad que la reticula
+        // vanilla, IsoReticle:isAiming). Se captura antes de eliminar playerObj.
+        jboolean playerAiming = env->CallBooleanMethod(playerObj, s_isAimingMethod);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); playerAiming = 0; }
+        bool aiming = (playerAiming != 0);
+
+        // Posicion de la reticula en pantalla: screenLeft/Top + getXA/getYA (IsoReticle:134-137).
+        jint rex = s_cameraScreenLeftMethod != nullptr
+            ? env->functions->CallStaticIntMethod(env, s_cameraClass, s_cameraScreenLeftMethod, (jint)0) : 0;
+        jint rey = s_cameraScreenTopMethod != nullptr
+            ? env->functions->CallStaticIntMethod(env, s_cameraClass, s_cameraScreenTopMethod, (jint)0) : 0;
+        jint rx = s_reticleGetXAMethod != nullptr
+            ? env->functions->CallStaticIntMethod(env, s_reticleClass, s_reticleGetXAMethod, (jint)0) : 0;
+        jint ry = s_reticleGetYAMethod != nullptr
+            ? env->functions->CallStaticIntMethod(env, s_reticleClass, s_reticleGetYAMethod, (jint)0) : 0;
+        env->ExceptionClear();
+        g_AimReticleScreenX = (float)(rex + rx);
+        g_AimReticleScreenY = (float)(rey + ry);
+        g_AimCircleVisible = bAimCircle && aiming;
+
+        jobject ballisticsObj = env->CallObjectMethod(playerObj, s_getBallisticsControllerMethod);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); }
+        env->DeleteLocalRef(playerObj);
+
+        // Jugador sin BallisticsController (nunca tuvo arma o no inicializado): solo handle OFF.
+        if (ballisticsObj == nullptr) {
+            if (bAimCircle) {
+                s_wasOn = true;
+                g_AimCircleCenter.valid = false;
+            } else if (s_wasOn) {
+                s_wasOn = false;
+                g_AimCircleCenter.valid = false;
+            }
+            return;
+        }
+
+        jobject thresholdKey = env->GetStaticObjectField(s_combatConfigKeyClass, s_thresholdField);
+        if (env->ExceptionCheck() || thresholdKey == nullptr) {
+            env->ExceptionClear();
+            env->DeleteLocalRef(ballisticsObj);
+            return;
+        }
+
+        jobject combatManagerObj = nullptr;
+        jobject combatConfigObj = nullptr;
+        if (s_cmGetInstanceMethod != nullptr) {
+            combatManagerObj = env->CallStaticObjectMethod(s_combatManagerClass, s_cmGetInstanceMethod);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); combatManagerObj = nullptr; }
+            if (combatManagerObj != nullptr) {
+                combatConfigObj = env->CallObjectMethod(combatManagerObj, s_getCombatConfigMethod);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); combatConfigObj = nullptr; }
+            }
+        }
+
+        if (bAimCircle) {
+            // Capturar el valor original del threshold una sola vez (default 2.75) para
+            // restaurarlo en el OFF sin bajar de lo que el juego/mods tenian configurado.
+            if (!s_wasOn && combatConfigObj != nullptr) {
+                jfloat cur = env->CallFloatMethod(combatConfigObj, s_configGetMethod, thresholdKey);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); }
+                else if (cur > 0.0f) s_originalThreshold = cur;
+                else s_originalThreshold = 2.75f;
+            }
+
+            // Elevar el threshold del gate inicial al radio del circulo (nunca por debajo
+            // del original): los zombies del circulo a >2.75 del reticulado entran al hitList.
+            if (combatConfigObj != nullptr) {
+                float targetThreshold = (std::max)(s_originalThreshold, fAimCircleRadius);
+                env->CallVoidMethod(combatConfigObj, s_configSetMethod, thresholdKey, targetThreshold);
+                env->ExceptionClear();
+            }
+
+            // Centro del circulo desde getIsoAimingPosition (Vector3: x,y,z publicos).
+            jobject aimVec = env->CallObjectMethod(ballisticsObj, s_getIsoAimingPositionMethod);
+            if (env->ExceptionCheck() || aimVec == nullptr) {
+                env->ExceptionClear();
+                // Sin centro de mira valido no hay circulo; igual se trata como ON sostenido.
+                s_wasOn = true;
+                g_AimCircleCenter.valid = false;
+                g_AimCircleVisible = false;
+            } else {
+                float ax = env->GetFloatField(aimVec, s_vecXField);
+                float ay = env->GetFloatField(aimVec, s_vecYField);
+                float az = env->GetFloatField(aimVec, s_vecZField);
+                env->ExceptionClear();
+                env->DeleteLocalRef(aimVec);
+
+                g_AimCircleCenter.x = ax;
+                g_AimCircleCenter.y = ay;
+                g_AimCircleCenter.z = az;
+                g_AimCircleCenter.valid = true;
+
+                // Top: MP 3 (AttackRateChecker) / SP maxBallisticsSpreadLocations (9).
+                jboolean isMP = (s_clientField != nullptr) ? env->functions->GetStaticBooleanField(env, s_gameClientClass, s_clientField) : false;
+                env->ExceptionClear();
+                int cap = isMP ? 3 : 9;
+                float radiusSq = fAimCircleRadius * fAimCircleRadius;
+
+                std::vector<TargetEntity> ents;
+                {
+                    std::lock_guard<std::mutex> lock(g_DataMutex);
+                    ents = g_Entities;
+                }
+
+                // Recolectar zombies vivos dentro del circulo, ordenados por distancia al centro.
+                std::vector<const TargetEntity*> circleZombies;
+                for (const auto& ent : ents) {
+                    if (!ent.isZombie || ent.isDead || ent.javaId == 0)
+                        continue;
+                    float dx = ent.x - ax;
+                    float dy = ent.y - ay;
+                    float dz = ent.z - az;
+                    float d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 <= radiusSq)
+                        circleZombies.push_back(&ent);
+                }
+                std::sort(circleZombies.begin(), circleZombies.end(), [&](const TargetEntity* a, const TargetEntity* b) {
+                    float da = (a->x - ax) * (a->x - ax) + (a->y - ay) * (a->y - ay);
+                    float db = (b->x - ax) * (b->x - ax) + (b->y - ay) * (b->y - ay);
+                    return da < db;
+                });
+                if ((int)circleZombies.size() > cap)
+                    circleZombies.resize(cap);
+
+                // Layout de ballisticsSpreadData (float[36], stride 4): solo el ID en [i*4]
+                // importa para isSpreadTarget. Se escribe x/z/y (z sin escalar, el juego no lo
+                // lee para validacion) para no dejar datos basura en el array del juego.
+                float buffer[36];
+                memset(buffer, 0, sizeof(buffer));
+                jint count = (jint)circleZombies.size();
+                for (jint i = 0; i < count; i++) {
+                    buffer[i * 4 + 0] = (float)circleZombies[i]->javaId;
+                    buffer[i * 4 + 1] = circleZombies[i]->x;
+                    buffer[i * 4 + 2] = circleZombies[i]->z;
+                    buffer[i * 4 + 3] = circleZombies[i]->y;
+                }
+
+                jobject spreadArr = env->GetObjectField(ballisticsObj, s_spreadField);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); spreadArr = nullptr; }
+                if (spreadArr != nullptr) {
+                    env->functions->SetFloatArrayRegion(env, reinterpret_cast<jfloatArray>(spreadArr), 0, 36, buffer);
+                    env->ExceptionClear();
+                    env->DeleteLocalRef(spreadArr);
+                }
+
+                jobject cachedSpreadArr = env->GetObjectField(ballisticsObj, s_cachedSpreadField);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); cachedSpreadArr = nullptr; }
+                if (cachedSpreadArr != nullptr) {
+                    env->functions->SetFloatArrayRegion(env, reinterpret_cast<jfloatArray>(cachedSpreadArr), 0, 36, buffer);
+                    env->ExceptionClear();
+                    env->DeleteLocalRef(cachedSpreadArr);
+                }
+
+                if (s_numberOfSpreadField != nullptr) {
+                    env->functions->SetIntField(env, ballisticsObj, s_numberOfSpreadField, count);
+                    env->ExceptionClear();
+                }
+                if (s_cachedNumberOfSpreadField != nullptr) {
+                    env->functions->SetIntField(env, ballisticsObj, s_cachedNumberOfSpreadField, count);
+                    env->ExceptionClear();
+                }
+            }
+            s_wasOn = true;
+        } else if (s_wasOn) {
+            // OFF: restaurar el threshold original y vaciar los arrays/counts de spread.
+            if (combatConfigObj != nullptr) {
+                env->CallVoidMethod(combatConfigObj, s_configSetMethod, thresholdKey, s_originalThreshold);
+                env->ExceptionClear();
+            }
+            if (s_numberOfSpreadField != nullptr) {
+                env->functions->SetIntField(env, ballisticsObj, s_numberOfSpreadField, 0);
+                env->ExceptionClear();
+            }
+            if (s_cachedNumberOfSpreadField != nullptr) {
+                env->functions->SetIntField(env, ballisticsObj, s_cachedNumberOfSpreadField, 0);
+                env->ExceptionClear();
+            }
+            g_AimCircleCenter.valid = false;
+            g_AimCircleVisible = false;
+            s_wasOn = false;
+        }
+
+        if (thresholdKey != nullptr) env->DeleteLocalRef(thresholdKey);
+        if (combatConfigObj != nullptr) env->DeleteLocalRef(combatConfigObj);
+        if (combatManagerObj != nullptr) env->DeleteLocalRef(combatManagerObj);
+        env->DeleteLocalRef(ballisticsObj);
+    }
+
+    void RenderAimCircle( ) {
+        // Visible solo cuando el toggle esta activo y el jugador esta apuntando
+        // (g_AimCircleVisible se captura por frame en ApplyAimCircle via player.isAiming()).
+        if (!bAimCircle || !g_AimCircleVisible)
+            return;
+
+        ImDrawList* draw = ImGui::GetBackgroundDrawList( );
+
+        // Radio en px = radio en tiles * escala mundo->pantalla (64px/tile a zoom 1).
+        // Mismo factor visual que la version proyectada al suelo, para mantener el tamano.
+        float invZoom = (1.0f / fZoomFactor) * fESPScreenScale;
+        float radiusPx = fAimCircleRadius * 64.0f * invZoom;
+
+        // Centrado en la reticula en pantalla (IsoReticle: getXA + screenLeft).
+        ImVec2 center(g_AimReticleScreenX, g_AimReticleScreenY);
+        draw->AddCircle(center, radiusPx, ImColor(255, 180, 40, 230), 48, 2.0f);
     }
 
     void RenderRadar( ) {

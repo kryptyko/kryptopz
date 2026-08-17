@@ -15,6 +15,7 @@ struct TargetEntity {
     float y = 0.0f;
     float z = 0.0f;
     float health = 1.0f;
+    int javaId = 0;              // IsoMovingObject.getID() (para inyectar en ballisticsSpreadData)
     bool isZombie = false;
     bool isPlayer = false;
     bool isDead = false;
@@ -203,6 +204,19 @@ namespace ESPRadar {
     inline float fTeleportTargetX = 0.0f;          // destino X (celda mundo, auto)
     inline float fTeleportTargetY = 0.0f;          // destino Y (celda mundo, auto)
 
+    // Circulo de Mira (v0.3.23): al disparar un arma de fuego no-escopeta, los
+    // zombies dentro del circulo (misma proyeccion isometrica del mundo a pantalla)
+    // reciben el impacto. SP: todos los del circulo (tope 9). MP: tope 3 para no
+    // activar AttackRateChecker. Mecanismo: override de CombatConfig
+    // BALLISTICS_CONTROLLER_DISTANCE_THRESHOLD + inyeccion de IDs en
+    // BallisticsController.ballisticsSpreadData/cached (isSpreadTarget -> isValidTarget).
+    inline bool bAimCircle = false;
+    inline float fAimCircleRadius = 2.0f;          // radio en tiles (0.5 .. 4.0)
+    inline PlayerPos g_AimCircleCenter;            // centro del circulo (getIsoAimingPosition), auto
+    inline float g_AimReticleScreenX = 0.0f;       // posicion de la reticula en pantalla (AimingReticle.getXA+screenLeft)
+    inline float g_AimReticleScreenY = 0.0f;       // posicion de la reticula en pantalla (AimingReticle.getYA+screenTop)
+    inline bool g_AimCircleVisible = false;        // visible solo mientras player.isAiming()
+
     // Item Filters
     inline bool bFilterMelee = true;
     inline bool bFilterFirearms = true;
@@ -302,4 +316,6 @@ namespace ESPRadar {
      void ApplyWorldMapLayers(JNIEnv* env);
      void ApplyRadioPositions(JNIEnv* env);
      void ApplyWorldMapTeleport(JNIEnv* env);
+     void ApplyAimCircle(JNIEnv* env);
+     void RenderAimCircle( );
 } // namespace ESPRadar

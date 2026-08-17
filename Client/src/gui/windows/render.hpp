@@ -59,6 +59,9 @@ inline void RenderRender( ) {
         ImGui::SliderFloat("Radar Zoom", &ESPRadar::fRadarScale, 1.0f, 8.0f, "%.1fx");
         ImGui::SliderFloat("Radar Opacity", &ESPRadar::fRadarOpacity, 0.05f, 1.0f, "%.2f");
         ImGui::Checkbox("Radar Isometrico", &ESPRadar::bRadarIsometric);
+        ImGui::Checkbox("Aim Circle", &ESPRadar::bAimCircle);
+        if (ESPRadar::bAimCircle)
+            ImGui::SliderFloat("Reticle Radius (tiles)", &ESPRadar::fAimCircleRadius, 0.5f, 4.0f, "%.1f");
     }
     ImGui::EndChild( );
 }
