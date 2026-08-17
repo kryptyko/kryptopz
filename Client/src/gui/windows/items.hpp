@@ -15,11 +15,12 @@ inline void RenderItems() {
     ImGui::SetCursorPos({ 25, 65 });
     ImGui::BeginChild("##ItemsChild", ImVec2(280, 250), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
     {
-        ImGui::Text("Item ESP Settings");
-        ImGui::Checkbox("Enable Item ESP", &ESPRadar::bEnableItems);
-        ImGui::Checkbox("Nearby Items (Floating)", &ESPRadar::bShowItemsWindow);
+        if (ImGui::CollapsingHeader("Item ESP Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox("Enable Item ESP", &ESPRadar::bEnableItems);
+            ImGui::Checkbox("Nearby Items (Floating)", &ESPRadar::bShowItemsWindow);
 
-        if (ESPRadar::bEnableItems) {
+            // Sin gate de bEnableItems: las categorias quedan siempre visibles (la
+            // ventana "Nearby Items (Floating)" y el filtro whitelist tambien las usan).
             // Compacto: 2 checkboxes por fila (4 filas en vez de 8)
             for (int i = 0; i < 8; i++) {
                 ImGui::Checkbox(catLabels[i], catToggles[i]);
@@ -28,8 +29,14 @@ inline void RenderItems() {
             }
         }
 
+        ImGui::Spacing();
         ImGui::Separator();
-        ImGui::Text("Item Filter por Categoria");
+        ImGui::Checkbox("Unlimited Condition", &ESPRadar::bUnlimitedCondition);
+        ImGui::Checkbox("AutoRepair Items", &ESPRadar::bAutoRepairItems);
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Text("Item Filter by Category");
 
         // Combo selector de categorias ACTIVAS (toggle ON). El indice es sobre la lista
         // dinamica de activas; se clampea si cambia la cantidad de activas.
@@ -40,7 +47,7 @@ inline void RenderItems() {
                 activeCount++;
         if (activeCount == 0) {
             s_selIdx = -1;
-            ImGui::TextDisabled("Activa al menos una categoria");
+            ImGui::TextDisabled("Enable at least one category");
         } else {
             if (s_selIdx < 0 || s_selIdx >= activeCount)
                 s_selIdx = 0;
@@ -59,7 +66,7 @@ inline void RenderItems() {
 
             // Combo dinamico con BeginCombo
             const char* preview = (activeId >= 0) ? catLabels[activeId] : "?";
-            if (ImGui::BeginCombo("Categoria", preview)) {
+            if (ImGui::BeginCombo("Category", preview)) {
                 int seen2 = 0;
                 for (int i = 0; i < 8; i++) {
                     if (*catToggles[i]) {
@@ -83,7 +90,7 @@ inline void RenderItems() {
                 ImGui::SetNextItemWidth(150.0f);
                 ImGui::InputText("##whitelistInput", filterBuf, sizeof(filterBuf));
                 ImGui::SameLine();
-                if (ImGui::Button("Agregar") && filterBuf[0] != '\0') {
+                if (ImGui::Button("Add") && filterBuf[0] != '\0') {
                     std::string pat(filterBuf);
                     bool dup = false;
                     for (const auto& p : patterns)
@@ -93,11 +100,11 @@ inline void RenderItems() {
                     filterBuf[0] = '\0';
                 }
                 ImGui::SameLine();
-                if (ImGui::Button("Limpiar"))
+                if (ImGui::Button("Clear"))
                     patterns.clear();
 
                 if (patterns.empty()) {
-                    ImGui::TextDisabled("Sin filtro = mostrar todo");
+                    ImGui::TextDisabled("No filter = show all");
                 } else {
                     for (size_t i = 0; i < patterns.size(); i++) {
                         ImGui::Text("- %s", patterns[i].c_str());

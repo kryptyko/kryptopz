@@ -76,7 +76,7 @@ inline void RenderPlayer( ) {
             if (ImGui::Checkbox("Zombies Ignore", &ESPRadar::bZombiesDontAttack)) {
                 // Now handled in hook_opengl.cpp (ApplyZombiesDontAttack)
             }
-            if (ImGui::Checkbox("Motor Siempre On", &ESPRadar::bVehicleAlwaysRun)) {
+            if (ImGui::Checkbox("Engine Always On", &ESPRadar::bVehicleAlwaysRun)) {
                 // Now handled in hook_opengl.cpp (ApplyVehicleAlwaysRun)
             }
             if (ImGui::Checkbox("Unlimited Ammo", &ESPRadar::bUnlimitedAmmo)) {
@@ -84,12 +84,6 @@ inline void RenderPlayer( ) {
             }
             if (ImGui::Checkbox("No Recoil", &ESPRadar::bNoRecoil)) {
                 // Now handled in hook_opengl.cpp (ApplyNoRecoil)
-            }
-            if (ImGui::Checkbox("Unlimited Condition", &ESPRadar::bUnlimitedCondition)) {
-                // Now handled in hook_opengl.cpp (ApplyItemRepair)
-            }
-            if (ImGui::Checkbox("AutoRepair Items", &ESPRadar::bAutoRepairItems)) {
-                // Now handled in hook_opengl.cpp (ApplyItemRepair)
             }
             if (ESPRadar::bAlwaysHeadshot)
                 ImGui::SliderFloat("Headshot Chance", &ESPRadar::fAlwaysHeadshotChance, 0.0f, 100.0f, "%.0f%%");
@@ -102,47 +96,49 @@ inline void RenderPlayer( ) {
 
             ImGui::Spacing( );
             ImGui::Separator( );
-            ImGui::Text("No Bad Moodles");
-            ImGui::Checkbox("No Panic", &ESPRadar::bNoBadMoodlesPanic);
-            ImGui::Checkbox("No Stress", &ESPRadar::bNoBadMoodlesStress);
-            ImGui::Checkbox("No Boredom", &ESPRadar::bNoBadMoodlesBoredom);
-            ImGui::Checkbox("No Unhappi.", &ESPRadar::bNoBadMoodlesUnhappiness);
-            ImGui::Checkbox("No Drunk", &ESPRadar::bNoBadMoodlesDrunk);
-            ImGui::Checkbox("No Discomfort", &ESPRadar::bNoBadMoodlesDiscomfort);
-            ImGui::Checkbox("No Tired", &ESPRadar::bNoBadMoodlesTired);
-            ImGui::Checkbox("No Hungry", &ESPRadar::bNoBadMoodlesHungry);
-            ImGui::Checkbox("No Thirsty", &ESPRadar::bNoBadMoodlesThirsty);
-            ImGui::Checkbox("No Pain", &ESPRadar::bNoBadMoodlesPain);
-            ImGui::Checkbox("No Wet", &ESPRadar::bNoBadMoodlesWet);
-            ImGui::Checkbox("No Sick", &ESPRadar::bNoBadMoodlesSick);
+            if (ImGui::CollapsingHeader("No Bad Moodles", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Checkbox("No Panic", &ESPRadar::bNoBadMoodlesPanic);
+                ImGui::Checkbox("No Stress", &ESPRadar::bNoBadMoodlesStress);
+                ImGui::Checkbox("No Boredom", &ESPRadar::bNoBadMoodlesBoredom);
+                ImGui::Checkbox("No Unhappi.", &ESPRadar::bNoBadMoodlesUnhappiness);
+                ImGui::Checkbox("No Drunk", &ESPRadar::bNoBadMoodlesDrunk);
+                ImGui::Checkbox("No Discomfort", &ESPRadar::bNoBadMoodlesDiscomfort);
+                ImGui::Checkbox("No Tired", &ESPRadar::bNoBadMoodlesTired);
+                ImGui::Checkbox("No Hungry", &ESPRadar::bNoBadMoodlesHungry);
+                ImGui::Checkbox("No Thirsty", &ESPRadar::bNoBadMoodlesThirsty);
+                ImGui::Checkbox("No Pain", &ESPRadar::bNoBadMoodlesPain);
+                ImGui::Checkbox("No Wet", &ESPRadar::bNoBadMoodlesWet);
+                ImGui::Checkbox("No Sick", &ESPRadar::bNoBadMoodlesSick);
+            }
 
             ImGui::Spacing( );
             ImGui::Separator( );
-            ImGui::Text("Optimal Nutrition");
-            if (ImGui::Checkbox("Optimal Calories", &ESPRadar::bOptimalCalories)) {
-                // Now handled in esp_radar.cpp Update loop (ApplyOptimalNutrition)
+            if (ImGui::CollapsingHeader("Optimal Nutrition", ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (ImGui::Checkbox("Optimal Calories", &ESPRadar::bOptimalCalories)) {
+                    // Now handled in esp_radar.cpp Update loop (ApplyOptimalNutrition)
+                }
+                if (ESPRadar::bOptimalCalories)
+                    ImGui::SliderFloat("Calories Target", &ESPRadar::fOptimalCalories, 0.0f, 3000.0f, "%.0f");
+                if (ImGui::Checkbox("Optimal Weight", &ESPRadar::bOptimalWeight)) {
+                    // Now handled in esp_radar.cpp Update loop (ApplyOptimalNutrition)
+                }
+                if (ESPRadar::bOptimalWeight)
+                    ImGui::SliderFloat("Weight Target (kg)", &ESPRadar::fOptimalWeight, 35.0f, 150.0f, "%.1f");
             }
-            if (ESPRadar::bOptimalCalories)
-                ImGui::SliderFloat("Calories Target", &ESPRadar::fOptimalCalories, 0.0f, 3000.0f, "%.0f");
-            if (ImGui::Checkbox("Optimal Weight", &ESPRadar::bOptimalWeight)) {
-                // Now handled in esp_radar.cpp Update loop (ApplyOptimalNutrition)
-            }
-            if (ESPRadar::bOptimalWeight)
-                ImGui::SliderFloat("Weight Target (kg)", &ESPRadar::fOptimalWeight, 35.0f, 150.0f, "%.1f");
 
             ImGui::Spacing( );
             ImGui::Separator( );
             ImGui::Text("Safe Teleport");
-            if (ImGui::Checkbox("Teleport Mapa (clic en M)", &ESPRadar::bTeleportArm)) {
+            if (ImGui::Checkbox("Map Teleport (click M)", &ESPRadar::bTeleportArm)) {
                 // Destino = clic izquierdo corto sobre UIWorldMap (mapa M); el jugador
                 // se mueve smooth hacia alli a fTeleportSpeed tiles/s (ApplyWorldMapTeleport).
                 if (!ESPRadar::bTeleportArm)
                     ESPRadar::bTeleportPending = false;
             }
             if (ESPRadar::bTeleportArm)
-                ImGui::SliderFloat("Velocidad tiles/s", &ESPRadar::fTeleportSpeed, 1.0f, 19.0f, "%.0f");
+                ImGui::SliderFloat("Speed (tiles/s)", &ESPRadar::fTeleportSpeed, 1.0f, 19.0f, "%.0f");
             if (ESPRadar::bTeleportArm)
-                ImGui::TextDisabled("Mundo: Shift+clic izq. en el suelo.\nMapa M: clic izq. sin arrastrar.");
+                ImGui::TextDisabled("World: Shift+Left-click on the ground.\nMap M: Left-click without dragging.");
         } catch (...) {
             LOG("Error");
         }

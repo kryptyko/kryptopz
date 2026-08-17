@@ -48,7 +48,7 @@ inline void RenderRender( ) {
         ImGui::Checkbox("Enable 2D Radar", &ESPRadar::bEnableRadar);
         ImGui::Checkbox("Zombie ESP", &ESPRadar::bEnableZombieESP);
         ImGui::Checkbox("Player ESP", &ESPRadar::bEnablePlayerESP);
-        ImGui::Checkbox("Glow Jugadores", &ESPRadar::bPlayerGlow);
+        ImGui::Checkbox("Glow Players", &ESPRadar::bPlayerGlow);
         if (ESPRadar::bPlayerGlow)
             ImGui::SliderFloat("Glow Alpha", &ESPRadar::fPlayerGlowAlpha, 0.05f, 1.0f, "%.2f");
         ImGui::Checkbox("ESP Boxes", &ESPRadar::bESPShowBoxes);
@@ -58,7 +58,7 @@ inline void RenderRender( ) {
         ImGui::SliderFloat("Zombie Max HP", &ESPRadar::fZombieMaxHealth, 1.0f, 10.0f, "%.1f");
         ImGui::SliderFloat("Radar Zoom", &ESPRadar::fRadarScale, 1.0f, 8.0f, "%.1fx");
         ImGui::SliderFloat("Radar Opacity", &ESPRadar::fRadarOpacity, 0.05f, 1.0f, "%.2f");
-        ImGui::Checkbox("Radar Isometrico", &ESPRadar::bRadarIsometric);
+        ImGui::Checkbox("Isometric Radar", &ESPRadar::bRadarIsometric);
         ImGui::Checkbox("Aim Circle", &ESPRadar::bAimCircle);
         if (ESPRadar::bAimCircle)
             ImGui::SliderFloat("Reticle Radius (tiles)", &ESPRadar::fAimCircleRadius, 0.5f, 4.0f, "%.1f");
