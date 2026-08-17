@@ -331,6 +331,31 @@ fallar la tirada de precisión.
 
 ---
 
+## v0.3.28 — No-Jam integrado en Unlimited Ammo
+
+**Cambios**:
+- El toggle **Unlimited Ammo** ahora también incluye el **no-jam**: el arma jammed
+  siempre dispara y nunca se atasca (sin toggle nuevo).
+- 2 writes por frame dentro de `ApplyUnlimitedAmmo` (bloque `if (isRanged)`):
+  1. `setJamGunChance(0)` → corto-circuita `HandWeapon.checkJam()` antes del roll.
+  2. `setJammed(false)` → desatasca un jam ya existente.
+- Restauración OFF robusta (patrón NoRecoil `s_originals`): cachea el `jamGunChance`
+  original por `getFullType()` y lo restaura al apagar / al cambiar de arma.
+
+**Seguridad**: client-authoritative; el server no valida jam y `jamGunChance` no viaja
+en `SyncHandWeaponFieldsPacket` → indetectable en MP.
+
+**Archivos**: `esp_radar.cpp`, `player.hpp` (comentario), `version.hpp`.
+
+**Snapshot**: `KryptopzRelease.dll_v0.3.28_20260816_223251.dll`
+
+**Test pendiente**: con Unlimited Ammo ON disparar hasta que el arma se atasque → no hay
+atasco y el disparo continúa; OFF restaura el jamGunChance original.
+
+**Documentación**: nota del vault [[No_Jam_Integrado_UnlimitedAmmo_Kryptopz]].
+
+---
+
 ## Bitácora de aprobaciones
 
 | Fecha | Fase | Resultado | Snapshot | Commit |

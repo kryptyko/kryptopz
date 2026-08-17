@@ -1021,3 +1021,31 @@ Cambio **estético / UI** (sin cambios funcionales). Se reorganizaron las pesta�
 - `items.hpp`: 2 cheats nuevos + traducción completa del filtro + sección colapsable v0.3.26 con categorías siempre visibles.
 - `version.hpp`: v0.3.26.
 - Snapshot: `KryptopzRelease.dll_v0.3.26_20260816_113142.dll`.
+
+---
+
+## 36. No-Jam integrado en Unlimited Ammo (v0.3.28)
+
+El toggle **"Unlimited Ammo"** (Player) ahora también incluye el **no-jam integrado**: el arma jammed **siempre dispara** y **nunca se atasca** (`ESPRadar::bUnlimitedAmmo`, sin toggle nuevo).
+
+### Cómo funciona (Opción A, 2 writes por frame)
+`ApplyUnlimitedAmmo` (esp_radar.cpp) ya resolvía cada frame `player → getPrimaryHandItem → weaponObj` dentro del `if (isRanged)`. Se añadió en ese mismo bloque:
+1. **`setJamGunChance(0)`** `(F)V` → corto-circuita `HandWeapon.checkJam()` (`chance == 0.0F → return false`, HandWeapon.java:2429) **antes del roll** → el arma jamás vuelve a atascarse (no se reproduce el rack/click de atasco).
+2. **`setJammed(false)`** `(Z)V` → desatasca un jam que ya existía antes de activar el cheat (arma quedada atascada vuelve a disparar).
+- `checkJam`/`checkUnJam` se invocan desde Lua (animaciones del disparo), por eso no aparecen en el source Java de combate; `isJammed` solo bloquea sonidos de loop (`IsoPlayer.java:7395/7437`) y el disparo vía animación.
+- **Restauración OFF robusta** (patrón `s_originals` de NoRecoil): cachea el `jamGunChance` original por `getFullType()` la 1ª vez que se ve cada arma en ON; en la transición `!bUnlimitedAmmo && s_wasOn` restaura el original del último arma tocada (`s_lastWeaponGlobal` global ref) y limpia el cache. Al cambiar de arma en mano también restaura la anterior.
+
+### Seguridad en MP
+- El disparo es client-authoritative; el server valida distancia/municiones/daño pero **no** valida jam.
+- `jamGunChance` **no viaja** en `SyncHandWeaponFieldsPacket` (solo serializa `isJammed`, ammo, round chambered, recoil...) → el server nunca re-escribe el override.
+- Cero paquetes, cero `Core.debug` → indetectable (mismo nivel que No Recoil / Unlimited Condition).
+
+### Archivos
+- `esp_radar.cpp`: bloque no-jam dentro de `ApplyUnlimitedAmmo` (cache global refs + `s_origJamChance` + transición OFF).
+- `esp_radar.hpp`: sin cambios (reutiliza `bUnlimitedAmmo`).
+- `player.hpp`: comentario del checkbox actualizado.
+- `hook_opengl.cpp`: sin cambios (ya llama `ApplyUnlimitedAmmo` por frame).
+- `version.hpp`: v0.3.28.
+- Snapshot: `KryptopzRelease.dll_v0.3.28_20260816_223251.dll`. Test pendiente: con Unlimited Ammo ON disparar hasta que el arma se atasque → no hay atasco y el disparo continúa; OFF restaura el jamGunChance original.
+
+> 📌 Detalle técnico completo en el vault → [[No_Jam_Integrado_UnlimitedAmmo_Kryptopz]]
