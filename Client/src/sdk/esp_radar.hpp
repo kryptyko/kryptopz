@@ -188,6 +188,15 @@ namespace ESPRadar {
     // No Recoil (v0.3.21)
     inline bool bNoRecoil = false;                 // sin retroceso + punteria maxima + siempre derriba
 
+    // Silencer MP (v0.3.29): silencia para los demas jugadores el sonido de tu
+    // arma de fuego en MP. Mecanismo: bombea isLimitExceeded() de
+    // RangedWeaponSound / LoopedRangedWeaponSound / PlayerEmptyShot sobre
+    // GameClient.connection hasta superar maxPacketsPerSecond => PacketType.send
+    // cancela el envio (cancelPacket) y el server nunca relayea tu disparo.
+    // Tu propio tiro sigue sonando (emitter local). Indetectable: solo infla un
+    // contador anti-flood cliente; sin paquetes forjados ni Core.debug.
+    inline bool bSilencerMP = false;
+
     // Unlimited Condition + AutoRepair (v0.3.21, Fase 4)
     inline bool bUnlimitedCondition = false;       // items nunca bajan de condicion maxima
     inline bool bAutoRepairItems = false;          // items rotos/sucios/sangrados se reparan solos
@@ -317,4 +326,5 @@ namespace ESPRadar {
      void ApplyWorldMapTeleport(JNIEnv* env);
      void ApplyAimCircle(JNIEnv* env);
      void RenderAimCircle( );
+     void ApplySilencerMP(JNIEnv* env);
 } // namespace ESPRadar

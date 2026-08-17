@@ -99,6 +99,7 @@ namespace KryptopzConfig {
         else if (key == "fOptimalWeight") fOptimalWeight = std::stof(value);
 
         else if (key == "bNoRecoil") bNoRecoil = bv;
+        else if (key == "bSilencerMP") bSilencerMP = bv;
         else if (key == "bUnlimitedCondition") bUnlimitedCondition = bv;
         else if (key == "bAutoRepairItems") bAutoRepairItems = bv;
 
@@ -235,6 +236,7 @@ namespace KryptopzConfig {
         file << "fOptimalWeight=" << fOptimalWeight << "\n";
 
         file << "bNoRecoil=" << (bNoRecoil ? "1" : "0") << "\n";
+        file << "bSilencerMP=" << (bSilencerMP ? "1" : "0") << "\n";
         file << "bUnlimitedCondition=" << (bUnlimitedCondition ? "1" : "0") << "\n";
         file << "bAutoRepairItems=" << (bAutoRepairItems ? "1" : "0") << "\n";
 
