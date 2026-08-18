@@ -1049,3 +1049,24 @@ El toggle **"Unlimited Ammo"** (Player) ahora también incluye el **no-jam integ
 - Snapshot: `KryptopzRelease.dll_v0.3.28_20260816_223251.dll`. Test pendiente: con Unlimited Ammo ON disparar hasta que el arma se atasque → no hay atasco y el disparo continúa; OFF restaura el jamGunChance original.
 
 > 📌 Detalle técnico completo en el vault → [[No_Jam_Integrado_UnlimitedAmmo_Kryptopz]]
+
+---
+
+## 37. Rollback a v0.3.28 (revertidos Silencer MP v0.3.29 y No Bad Moodles per-frame v0.3.30)
+
+**Base de trabajo actual = v0.3.28** (`KryptopzRelease.dll_v0.3.28_20260816_223251.dll`, fuente `f61a2bf`/`26d842b`). Las features de v0.3.29 y v0.3.30 se **revertidas por lag** reportado en juego (congelado/entrecortado estaba con ellas activas).
+
+### Cómo se revirtió
+- `git revert 330cee6` (No Bad Moodles v0.3.30) → devuelve `ApplyNoBadMoodles` al esquema previo: llamada desde `Update()` cada **50ms** (no por frame desde `hkWglSwapBuffers`).
+- `git revert 0d1a2e7` (Silencer MP v0.3.29) → se elimina el toggle "Silencer MP" y `ApplySilencerMP` (bombear `isLimitExceeded()`).
+
+### Causa probable del lag (hipótesis, no confirmada)
+- **v0.3.29 (Silencer MP)**: cada ~700ms inflaba `PacketsCache` y el slice JNI del pump es pesado.
+- **v0.3.30 (No Bad Moodles per-frame)**: trabajo JNI por **cada frame de render** (13 stats aunque con early-exit si todo OFF); al estar los toggles persistidos en `.cfg` podía quedar algún moodle activo y escribirse cada frame.
+- **Bisect hecho**: v0.3.27 ✅ → v0.3.28 ✅ → v0.3.29 ❌ → v0.3.30 ❌. (No se probó v0.3.28 como único punto de corte: el salto a v0.3.27 fue directo tras v0.3.29; v0.3.28 quedó **confirmado funcional** en retest posterior.)
+
+### Estado post-rollback
+- `version.hpp` → `0.3.28`.
+- Working tree == fuente `f61a2bf` (diff vacío en `Client/src`).
+- DLL activa `Client\Build\Release\KryptopzRelease.dll` == snapshot `v0.3.28_20260816_223251` (mismo hash).
+- **Reimplementar en el futuro**: No-Jam quedó (v0.3.28). Para reintentar Silencer MP / No Bad Moodles per-frame: hacerlo **liviano** (detección del disparo puntual en vez de pump; y aplicar moodles solo cuando hay toggle activo y con throttle) y probar aislado antes de integrar.
