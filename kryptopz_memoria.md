@@ -1095,6 +1095,12 @@ El Injector es marcado como virus por **heurística de comportamiento** (inyecci
 
 > 📌 Nota del vault → [[Guia_Compra_Windows_Defender_Kryptopz]]
 
+### Guía de funciones del cheat (CHEAT_GUIDE.md)
+
+`CHEAT_GUIDE.md` (raíz del workspace) cataloga **todas** las funciones actuales (v0.3.31): teclas del menú (Insert, Ctrl+Shift+F9, Home, End, Shift+clic world / clic mapa M para teleport), pestaña Player (cheats de supervivencia, No Bad Moodles, Optimal Nutrition SP-only, Safe Teleport), Render (iluminación/cámara, Visuals & Radar, aim circle, debug HUD), Items (ESP + floating window + reparación + whitelist por categoría), Config y About, con **tabla de detectabilidad en MP** por función. Se mantiene sincronizándola con cada cambio de UI/función nueva.
+
+> 📌 Cuando se añada/mueva una función, actualizar `CHEAT_GUIDE.md` (obligatorio junto a la memoria).
+
 ---
 
 ## 40. Fix de Nombres Duplicados / "player" Genérico en Radar y HUD (v0.3.31)
