@@ -86,11 +86,6 @@ inline void RenderPlayer( ) {
             if (ImGui::Checkbox("No Recoil", &ESPRadar::bNoRecoil)) {
                 // Now handled in hook_opengl.cpp (ApplyNoRecoil)
             }
-            if (ImGui::Checkbox("Silencer MP", &ESPRadar::bSilencerMP)) {
-                // Now handled in hook_opengl.cpp (ApplySilencerMP). Silencia tu
-                // arma para los demas jugadores (los demas no oyen el disparo);
-                // tu propio tiro sigue sonando. Indetectable en MP.
-            }
             if (ImGui::Checkbox("Night Vision", &checkbox[5])) {
                 KryptopzSDK::Bindings::Player::CallMethod("setWearingNightVisionGoggles", checkbox[5]);
             }
