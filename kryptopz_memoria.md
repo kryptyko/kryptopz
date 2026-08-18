@@ -1099,12 +1099,12 @@ Se investigó y planificó un **editor de perks** (sliders 0-10 por skill + Max 
 - **`ResolveRemotePlayerName(JNIEnv*, short)`** (nuevo helper, patrón cache global refs, `FindClassSafe`): lee `WorldMapRemotePlayers.instance.getPlayerByID(oid).getUsername()` → nombre real para facción/safehouse (los que tienen full data). Solo lectura.
 - **`ApplyRadioPositions`**: `if (oid != 0 && oid != localOnlineId && ...)` (skip host fantasma); si `entry.name` está vacío se resuelve con `ResolveRemotePlayerName` (si devuelve vacío o `"???"` se deja vacío para que el render muestre `Player #<oid>`; **nunca** se escribe el genérico "Player").
 - **HUD (`RenderOverlay`)**: en el cache (`bShowMapPlayersAll || bShowAllOnMap`) se `continue` en `onlineID == 0`; **dedupe** contra "Nearby Players" por nombre (`std::unordered_set`, usernames únicos) para que un jugador en rango no aparezca en ambas secciones; display `Player #<oid>` cuando no hay nombre (antes "???").
-- **Radar 2D (`RenderRadar`)**: nuevos **markers de jugadores lejanos** (fuera de `fESPMaxDistance`, no están en `g_Entities`): snapshot del cache bajo mutex, se dibujan con `AddCircle` (borde, clamp a `radius-5`) + nombre real o `Player #<oid>` → ahora los lejanos quedan **localizables en el minimapa** sin entrar en rango.
+- **Radar 2D (`RenderRadar`)**: **sin cambios** — sigue dibujando solo `g_Entities` (jugadores dentro de `fESPMaxDistance`). Se probó un bloque de markers de lejanos (cache) pero el usuario lo rechazó: **el radar solo debe mostrar a los que están en rango del radar**; los lejanos se ven en el mapa M y en el HUD AllConnected.
 - **Mapa M (`ApplyWorldMapAllPlayers`)**: fallback de `setFullData` pasa de `"?"` a `Player #<oid>` (el nombre real ya llega vía cache/resolución).
 
 ### Archivos
-- `esp_radar.cpp`: `#include <unordered_set>`, `ResolveRemotePlayerName` (helper, cache global refs), filtros `oid != 0` en `ApplyRadioPositions`/HUD, dedupe HUD, markers de lejanos en `RenderRadar`, fallback `Player #<oid>` en mapa M.
+- `esp_radar.cpp`: `#include <unordered_set>`, `ResolveRemotePlayerName` (helper, cache global refs), filtros `oid != 0` en `ApplyRadioPositions`/HUD, dedupe HUD, fallback `Player #<oid>` en mapa M. **El radar 2D no cambió** (solo `g_Entities`, en rango).
 - `version.hpp`: v0.3.31.
-- Snapshot: `KryptopzRelease.dll_v0.3.31_20260818_143328.dll`.
+- Snapshot: `KryptopzRelease.dll_v0.3.31_20260818_150340.dll`.
 
 > 📌 Detalle técnico completo en el vault → [[Debug_Coordenadas_Jugadores_WorldMap]] y [[Radar_2D_y_Brujula_Kryptopz]]

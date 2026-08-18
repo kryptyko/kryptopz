@@ -5723,58 +5723,6 @@ namespace ESPRadar {
                     draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(200, 230, 255, A(255)), drawText.c_str( ));
                 }
             }
-
-            // Jugadores lejanos (fuera de fESPMaxDistance): no estan en g_Entities (el
-            // scan solo manda los de rango cercano), pero el cache persistente + radio
-            // mantienen su posicion. Se marcan en el borde del radar con nombre real
-            // (o "Player #<oid>") para localizarlos sin entrar en rango.
-            std::vector<WorldMapPlayerData> farCache;
-            {
-                std::lock_guard<std::mutex> lock(g_DataMutex);
-                farCache.reserve(g_MapPlayerCache.size( ));
-                for (const auto& kv : g_MapPlayerCache) {
-                    const auto& e = kv.second;
-                    if (e.onlineID == 0)
-                        continue; // fantasma host
-                    float dx = e.x - localPosCopy.x;
-                    float dy = e.y - localPosCopy.y;
-                    float d = std::sqrt(dx * dx + dy * dy);
-                    if (d <= fESPMaxDistance)
-                        continue; // ya dibujado arriba (g_Entities)
-                    WorldMapPlayerData mp;
-                    mp.name = e.name;
-                    mp.x = e.x;
-                    mp.y = e.y;
-                    mp.onlineID = e.onlineID;
-                    farCache.push_back(mp);
-                }
-            }
-            if (localPosCopy.valid) {
-                for (const auto& mp : farCache) {
-                    float dx = mp.x - localPosCopy.x;
-                    float dy = mp.y - localPosCopy.y;
-
-                    float rx, ry;
-                    if (bRadarIsometric) {
-                        rx = (dx - dy) * fRadarScale;
-                        ry = (dx + dy) * (fRadarScale * 0.5f);
-                    } else {
-                        rx = dx * fRadarScale;
-                        ry = dy * fRadarScale;
-                    }
-
-                    float distFromCenter = std::sqrt(rx * rx + ry * ry);
-                    if (distFromCenter > radius - 5.0f && distFromCenter > 0.001f) {
-                        rx = (rx / distFromCenter) * (radius - 5.0f);
-                        ry = (ry / distFromCenter) * (radius - 5.0f);
-                    }
-
-                    ImVec2 dotPos = ImVec2(center.x + rx, center.y + ry);
-                    draw->AddCircle(dotPos, 3.5f, ImColor(90, 200, 255, A(230)), 8, 1.5f);
-                    std::string drawText = mp.name.empty( ) ? "Player #" + std::to_string((int)mp.onlineID) : mp.name;
-                    draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(140, 220, 255, A(230)), drawText.c_str( ));
-                }
-            }
         }
 
         ImGui::End( );
