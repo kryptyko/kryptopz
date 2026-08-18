@@ -12,7 +12,7 @@
 - **Revert**: `git revert <hash>` (si ya se commiteó) o `git checkout -- <archivo>`
   (si no). La DLL archivada permite restaurar el build anterior con `Injector.exe`.
 - **Versión**: `version.hpp` → `KRYPTOPZ_VERSION_STRING`. Snapshot:
-  `Client\Build\Release\archive\KryptopzRelease_v{version}_{timestamp}.dll`.
+  `Build\Release\archive\KryptopzRelease_v{version}_{timestamp}.dll`.
 - **Memoria**: cada feature funcional relevante → nota individual en el vault
   (`F:\memoria\memoria\`) + resumen/wikilink en `kryptopz_memoria.md`.
 

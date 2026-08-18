@@ -61,7 +61,7 @@ Para no perder builds anteriores cuando se implementan cambios que puedan romper
 ### Restaurar una versión anterior
 ```powershell
 # Inyectar una versión archivada específica
-Injector.exe "Client\Build\Release\archive\KryptopzRelease_v0.2.0_20260808_155533.dll"
+Injector.exe "Build\Release\archive\KryptopzRelease_v0.2.0_20260808_155533.dll"
 ```
 
 ### Número de versión en el menú
@@ -187,8 +187,8 @@ Ruta común de MSBuild en este sistema:
 ```
 
 ### 4. Salida de Compilación
-- **DLL:** `Client\Build\Release\KryptopzRelease.dll`
-- **Injector:** `Injector\Build\Release\Injector.exe`
+- **DLL:** `Build\Release\KryptopzRelease.dll`
+- **Injector:** `Build\Release\InjectorRelease.exe` (misma carpeta que la DLL, obligatorio: el Injector carga la DLL desde su propio directorio)
 
 ---
 
@@ -1068,7 +1068,7 @@ El toggle **"Unlimited Ammo"** (Player) ahora también incluye el **no-jam integ
 ### Estado post-rollback
 - `version.hpp` → `0.3.28`.
 - Working tree == fuente `f61a2bf` (diff vacío en `Client/src`).
-- DLL activa `Client\Build\Release\KryptopzRelease.dll` == snapshot `v0.3.28_20260816_223251` (mismo hash).
+- DLL activa `Build\Release\KryptopzRelease.dll` == snapshot `v0.3.28_20260816_223251` (mismo hash).
 - **Reimplementar en el futuro**: No-Jam quedó (v0.3.28). Para reintentar Silencer MP / No Bad Moodles per-frame: hacerlo **liviano** (detección del disparo puntual en vez de pump; y aplicar moodles solo cuando hay toggle activo y con throttle) y probar aislado antes de integrar.
 
 ---

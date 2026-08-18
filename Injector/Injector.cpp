@@ -10,6 +10,11 @@
 #include "../Client/src/sdk/license/hwid.hpp"
 #include "../Client/src/sdk/license/license.hpp"
 
+#define INJECTOR_VERSION_MAJOR 1
+#define INJECTOR_VERSION_MINOR 0
+#define INJECTOR_VERSION_PATCH 0
+#define INJECTOR_VERSION_STRING "1.0.0"
+
 namespace {
 
     bool IsLicenseValid() {
@@ -115,6 +120,11 @@ int main(int argc, char* argv[]) {
     std::wstring dll_name = dll_path.substr(last_slash + 1);
 
     Injector::enableDebugPrivilege();
+
+    // ================= BANNER DE VERSION =================
+    std::wcout << L"===============================================\n";
+    std::wcout << L"[Kryptopz] Injector v" << ToWide(INJECTOR_VERSION_STRING) << L" (build " << ToWide(std::string(__DATE__) + " " + __TIME__) << L")\n";
+    std::wcout << L"===============================================\n";
 
     // ================= ACTIVACION DE LICENCIA =================
     const std::string hwid = KryptopzLicense::GetHWID();

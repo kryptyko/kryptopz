@@ -78,8 +78,8 @@ El vault de Obsidian está fuera del workspace, por lo que **no** se precarga au
 ```powershell
 & 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe' Client\Kryptopz.vcxproj /p:Configuration=Release /p:Platform=x64
 ```
-- **DLL:** `Client\Build\Release\KryptopzRelease.dll`
-- **Injector:** `Injector\Build\Release\Injector.exe`
+- **DLL:** `Build\Release\KryptopzRelease.dll` (raíz del workspace)
+- **Injector:** `Build\Release\InjectorRelease.exe` (misma carpeta que la DLL, obligatorio: el Injector carga la DLL desde su propio directorio)
 
 ## Workflow de Código (obligatorio)
 Cada vez que se modifique código C++ del cliente, seguir **siempre** este ciclo:
@@ -87,8 +87,8 @@ Cada vez que se modifique código C++ del cliente, seguir **siempre** este ciclo
 1. **Compilar** con MSBuild Release x64 (comando de arriba). Si el juego está abierto, avisar al usuario antes de compilar (la DLL queda bloqueada por el juego).
 2. **Verificar** que la compilación terminó sin errores (solo warnings aceptables).
 3. **Archivar snapshot** con `Client\archive_dll.bat` para no perder el build anterior:
-   ```powershell
-   & 'Client\archive_dll.bat' 'Client\Build\Release\' 'KryptopzRelease.dll' '0.3.0'
+```powershell
+   & 'Client\archive_dll.bat' 'Build\Release\' 'KryptopzRelease.dll' '0.3.0'
    ```
 4. **Actualizar la memoria** (siempre, no opcional):
    - Si el cambio es **funcional relevante**, **crear o actualizar la nota individual** del feature en el vault (`F:\memoria\memoria\`, ver "Memorias Individuales por Feature").
@@ -100,10 +100,10 @@ Cada vez que se modifique código C++ del cliente, seguir **siempre** este ciclo
 |---|---|
 | Compilar solo la DLL | `MSBuild Client\Kryptopz.vcxproj /p:Configuration=Release /p:Platform=x64` |
 | Compilar solución (DLL + Injector) | `MSBuild Kryptopz.sln /p:Configuration=Release /p:Platform=x64` |
-| Archivar build actual | `& 'Client\archive_dll.bat' 'Client\Build\Release\' 'KryptopzRelease.dll' '0.3.0'` |
-| Restaurar versión anterior | `Injector.exe "Client\Build\Release\archive\KryptopzRelease_v{version}_{timestamp}.dll"` |
+| Archivar build actual | `& 'Client\archive_dll.bat' 'Build\Release\' 'KryptopzRelease.dll' '0.3.0'` |
+| Restaurar versión anterior | `Injector.exe "Build\Release\archive\KryptopzRelease_v{version}_{timestamp}.dll"` |
 
-> El snapshot vive en `Client\Build\Release\archive\` con el nombre fijo `KryptopzRelease_v{version}_{timestamp}.dll`. El nombre fijo `KryptopzRelease.dll` se mantiene para el Injector.
+> El snapshot vive en `Build\Release\archive\` con el nombre fijo `KryptopzRelease_v{version}_{timestamp}.dll`. El nombre fijo `KryptopzRelease.dll` se mantiene para el Injector.
 
 ## Reglas de Oro del Agente
 1. **Seguir las convenciones del archivo que se toca** (estilo, includes, estructura de namespaces). No reformatear código ajeno.

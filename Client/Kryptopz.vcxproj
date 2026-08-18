@@ -44,15 +44,15 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <OutDir>$(SolutionDir)Build\$(Configuration)\</OutDir>
-    <IntDir>$(SolutionDir)Build\$(Configuration)\Client_Intermediates\</IntDir>
+    <OutDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\Client_Intermediates\</IntDir>
     <TargetName>$(ProjectName)$(Configuration)</TargetName>
     <IncludePath>$(VULKAN_SDK)\Include;$(IncludePath)</IncludePath>
     <LibraryPath>$(VULKAN_SDK)\Lib;$(VC_LibraryPath_x64);$(WindowsSDK_LibraryPath_x64)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <OutDir>$(SolutionDir)Build\$(Configuration)\</OutDir>
-    <IntDir>$(SolutionDir)Build\$(Configuration)\Client_Intermediates\</IntDir>
+    <OutDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\Client_Intermediates\</IntDir>
     <TargetName>$(ProjectName)$(Configuration)</TargetName>
     <IncludePath>$(VULKAN_SDK)\Include;$(IncludePath)</IncludePath>
     <LibraryPath>$(VULKAN_SDK)\Lib;$(VC_LibraryPath_x64);$(WindowsSDK_LibraryPath_x64)</LibraryPath>

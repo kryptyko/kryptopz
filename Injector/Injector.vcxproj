@@ -49,16 +49,16 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <OutDir>$(SolutionDir)\Build\$(Configuration)\</OutDir>
-    <IntDir>$(SolutionDir)\Build\$(Configuration)\Injector_Intermediates\</IntDir>
+    <OutDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\Injector_Intermediates\</IntDir>
     <UseStructuredOutput>false</UseStructuredOutput>
     <LinkIncremental>false</LinkIncremental>
     <EnableManagedIncrementalBuild>false</EnableManagedIncrementalBuild>
     <TargetName>$(ProjectName)$(Configuration)</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <OutDir>$(SolutionDir)\Build\$(Configuration)\</OutDir>
-    <IntDir>$(SolutionDir)\Build\$(Configuration)\Injector_Intermediates\</IntDir>
+    <OutDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\..\Build\$(Configuration)\Injector_Intermediates\</IntDir>
     <UseStructuredOutput>false</UseStructuredOutput>
     <LinkIncremental>false</LinkIncremental>
     <EnableManagedIncrementalBuild>false</EnableManagedIncrementalBuild>
