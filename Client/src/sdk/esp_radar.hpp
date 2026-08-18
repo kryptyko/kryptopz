@@ -260,9 +260,11 @@ namespace ESPRadar {
     inline bool bShowLocalCoords = true;
     inline bool bShowNearbyPlayersList = true;
     inline bool bShowNearbyZombiesList = true;
-    inline bool bShowMapPlayersList = true;
-    inline bool bShowMapPlayersAll = false;
-    inline bool bShowAllOnMap = false;
+    // Toggle unico de jugadores (v0.3.32): reemplaza bShowMapPlayersList /
+    // bShowMapPlayersAll / bShowAllOnMap. ON = escaneo ampliado (IDToPlayerMap sin
+    // censura ni distancia) + radio (~3s) + cache TTL + inyeccion al mapa M vanilla
+    // (WorldMapRemotePlayers + visibilidad ALL + layers) + HUD "AllConnected".
+    inline bool bShowAllPlayers = false;
     inline bool bShowJNIDebug = true;
 
     // Cache de ultima posicion conocida (MapPlayerCacheEntry) + TTL de eviccion
@@ -289,7 +291,6 @@ namespace ESPRadar {
     inline PlayerPos g_LocalPlayerPos;
     inline std::vector<TargetEntity> g_Entities;
     inline std::vector<ContainerItemData> g_ContainerItems;
-    inline std::vector<WorldMapPlayerData> g_MapPlayers;
     inline std::mutex g_DataMutex;
 
     // Functions

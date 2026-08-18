@@ -143,6 +143,15 @@ Riesgo residual aceptado: no-facción lejanos quedan con la posición congelada 
 - **Limitaciones**: precisión de tile (shorts), solo 2D. **Seguridad**: solo lectura de una lista que el cliente ya recibe → indetectable.
 - Snapshot `KryptopzRelease.dll_v0.3.20_20260814_183800.dll`. Test pendiente: jugador lejano moviéndose debe refrescarse en mapa M/HUD cada ~3s.
 
+### Unificación de toggles de jugadores — `bShowAllPlayers` (v0.3.32)
+
+Los **3 toggles de jugadores** (v0.3.14 + v0.3.18 + v0.3.31) se consolidaron en **un solo checkbox "Show All Players (Mapa M + HUD)"** (`ESPRadar::bShowAllPlayers`, default `false`, persistido) en Visuals & Radar (DevMode, `render.hpp`):
+
+- **Eliminados**: `bShowWorldMapPlayersList`, `bShowMapPlayersAll` y `bShowAllOnMap` (3 toggles separados y semántica confusa). El archivo `.cfg` viejo con esas claves se ignora (no migra).
+- **Eliminado `g_MapPlayers`** (`vector<WorldMapPlayerData>` del scan): la única fuente era `IDToPlayerMap` y ahora el HUD y el mapa M leen directo del **cache persistente `g_MapPlayerCache`** (con `lastSeen`, TTL `fMapPlayersCacheTTL`) que sobrevive a la purga de 5s del juego y se refresca vía `ApplyRadioPositions` (~3s). Se eliminó también el bloque censurado `WorldMapRemotePlayers` del `Update()` y el gate de escaneo `bShowMapPlayersAll || bShowAllOnMap`.
+- **HUD**: la lista muestra la fuente AllConnected (`Player #<oid>` / nombre resuelto, sin `onlineID==0` fantasma) siempre que `bShowAllPlayers`; el dedupe contra "Nearby Players" por nombre se conserva.
+- **Mapa M**: `ApplyWorldMapAllPlayers` y `ApplyWorldMapLayers` usan `bShowAllPlayers` como gate (early-exit + `jboolean want` + `s_wasOn` para transición OFF con cleanup).
+
 > 📌 Detalle técnico completo en el vault → [[Debug_Coordenadas_Jugadores_WorldMap]]
 
 ---

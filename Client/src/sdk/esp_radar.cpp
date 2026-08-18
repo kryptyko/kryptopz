@@ -749,8 +749,6 @@ namespace ESPRadar {
                                                     jmethodID pIsDisguised = env->GetMethodID(isoPlayerClass, "isDisguised", "()Z");
                                                     checkException("GetMethodID IsoPlayer getters");
 
-                                                    std::vector<WorldMapPlayerData> mapPlayers;
-
                                                     for (jsize i = 0; i < pCount; ++i) {
                                                         jobject pObj = env->GetObjectArrayElement(objArray, i);
                                                         if (checkException("GetObjectArrayElement (Player)") || pObj == nullptr)
@@ -818,17 +816,6 @@ namespace ESPRadar {
                                                         bool isDisguised = (pIsDisguised != nullptr) && env->CallBooleanMethod(pObj, pIsDisguised);
                                                         checkException("CallShort/CallBoolean (MapPlayersAll)");
 
-                                                        if (bShowMapPlayersAll || bShowAllOnMap) {
-                                                            WorldMapPlayerData mp;
-                                                            mp.name = playerName;
-                                                            mp.x = plx;
-                                                            mp.y = ply;
-                                                            mp.onlineID = oid;
-                                                            mp.invisible = isInvisible;
-                                                            mp.disguised = isDisguised;
-                                                            mapPlayers.push_back(mp);
-                                                        }
-
                                                         // Refrescar el cache de ultima posicion conocida (siempre, no solo con
                                                         // los toggles de mapa activos): los jugadores lejanos sin sync MP salen de
                                                         // IDToPlayerMap a los 5s, pero aqui guardamos la ultima posicion vista.
@@ -861,10 +848,6 @@ namespace ESPRadar {
                                                         env->DeleteLocalRef(pObj);
                                                     }
 
-                                                    if (bShowMapPlayersAll || bShowAllOnMap) {
-                                                        std::lock_guard<std::mutex> lock(g_DataMutex);
-                                                        g_MapPlayers = std::move(mapPlayers);
-                                                    }
                                                     env->DeleteLocalRef(objArray);
                                                 }
                                             }
@@ -879,84 +862,6 @@ namespace ESPRadar {
                                 }
                             }
                             env->DeleteLocalRef(gameClientClass2);
-                        }
-
-                        // Fetch Remote Player Positions from WorldMapRemotePlayers (used by UIWorldMap)
-                        if (!bShowMapPlayersAll && !bShowAllOnMap) {
-                        jclass worldMapRemotePlayersClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayers");
-                        if (!checkException("FindClass WorldMapRemotePlayers") && worldMapRemotePlayersClass != nullptr) {
-                            jfieldID instanceField = env->GetStaticFieldID(worldMapRemotePlayersClass, "instance", "Lzombie/worldMap/WorldMapRemotePlayers;");
-                            if (!checkException("GetStaticFieldID WorldMapRemotePlayers.instance") && instanceField != nullptr) {
-                                jobject remotePlayersObj = env->GetStaticObjectField(worldMapRemotePlayersClass, instanceField);
-                                if (!checkException("GetStaticObjectField WorldMapRemotePlayers.instance") && remotePlayersObj != nullptr) {
-                                    jmethodID getPlayersMethod = env->GetMethodID(worldMapRemotePlayersClass, "getPlayers", "()Ljava/util/ArrayList;");
-                                    if (!checkException("GetMethodID getPlayers") && getPlayersMethod != nullptr) {
-                                        jobject playerListObj = env->CallObjectMethod(remotePlayersObj, getPlayersMethod);
-                                        if (!checkException("CallObjectMethod getPlayers") && playerListObj != nullptr) {
-                                            jclass arrayListClass2 = FindClassSafe(env, "java/util/ArrayList");
-                                            jmethodID sizeMethod2 = (arrayListClass2 != nullptr) ? env->GetMethodID(arrayListClass2, "size", "()I") : nullptr;
-                                            jmethodID getMethod2 = (arrayListClass2 != nullptr) ? env->GetMethodID(arrayListClass2, "get", "(I)Ljava/lang/Object;") : nullptr;
-                                            if (!checkException("GetMethodID ArrayList (MapPlayers)") && sizeMethod2 != nullptr && getMethod2 != nullptr) {
-                                                jint mapPlayerCount = env->CallIntMethod(playerListObj, sizeMethod2);
-                                                checkException("CallIntMethod size (MapPlayers)");
-
-                                                jclass remotePlayerClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayer");
-                                                jmethodID rpGetUsername = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getUsername", "()Ljava/lang/String;") : nullptr;
-                                                jmethodID rpGetX = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getX", "()F") : nullptr;
-                                                jmethodID rpGetY = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getY", "()F") : nullptr;
-                                                jmethodID rpGetOnlineID = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "getOnlineID", "()S") : nullptr;
-                                                jmethodID rpIsInvisible = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "isInvisible", "()Z") : nullptr;
-                                                jmethodID rpIsDisguised = (remotePlayerClass != nullptr) ? env->GetMethodID(remotePlayerClass, "isDisguised", "()Z") : nullptr;
-                                                checkException("GetMethodID WorldMapRemotePlayer getters");
-
-                                                std::vector<WorldMapPlayerData> mapPlayers;
-                                                mapPlayers.reserve(mapPlayerCount);
-
-                                                for (jint i = 0; i < mapPlayerCount; ++i) {
-                                                    jobject rpObj = env->CallObjectMethod(playerListObj, getMethod2, i);
-                                                    if (checkException("CallObjectMethod get (MapPlayers)") || rpObj == nullptr)
-                                                        continue;
-
-                                                    WorldMapPlayerData pData;
-                                                    pData.x = (rpGetX != nullptr) ? env->CallFloatMethod(rpObj, rpGetX) : 0.0f;
-                                                    pData.y = (rpGetY != nullptr) ? env->CallFloatMethod(rpObj, rpGetY) : 0.0f;
-                                                    pData.onlineID = (rpGetOnlineID != nullptr) ? (short)env->functions->CallShortMethod(env, rpObj, rpGetOnlineID) : 0;
-                                                    pData.invisible = (rpIsInvisible != nullptr) && env->CallBooleanMethod(rpObj, rpIsInvisible);
-                                                    pData.disguised = (rpIsDisguised != nullptr) && env->CallBooleanMethod(rpObj, rpIsDisguised);
-                                                    checkException("CallFloatMethod getX/Y (MapPlayers)");
-
-                                                    if (rpGetUsername != nullptr) {
-                                                        jstring nameJStr = (jstring)env->CallObjectMethod(rpObj, rpGetUsername);
-                                                        checkException("CallObjectMethod getUsername (MapPlayers)");
-                                                        if (nameJStr != nullptr) {
-                                                            const char* nameCStr = env->GetStringUTFChars(nameJStr, nullptr);
-                                                            if (nameCStr != nullptr) {
-                                                                pData.name = nameCStr;
-                                                                env->ReleaseStringUTFChars(nameJStr, nameCStr);
-                                                            }
-                                                            env->DeleteLocalRef(nameJStr);
-                                                        }
-                                                    }
-
-                                                    mapPlayers.push_back(pData);
-                                                    env->DeleteLocalRef(rpObj);
-                                                }
-
-                                                {
-                                                    std::lock_guard<std::mutex> lock(g_DataMutex);
-                                                    g_MapPlayers = std::move(mapPlayers);
-                                                }
-                                            }
-                                            if (arrayListClass2 != nullptr)
-                                                env->DeleteLocalRef(arrayListClass2);
-                                            env->DeleteLocalRef(playerListObj);
-                                        }
-                                    }
-                                    env->DeleteLocalRef(remotePlayersObj);
-                                }
-                            }
-                            env->DeleteLocalRef(worldMapRemotePlayersClass);
-                        }
                         }
 
                         // Fetch World Items from Grid Squares (Throttled to 1 per second)
@@ -1731,7 +1636,7 @@ namespace ESPRadar {
         static bool s_wasOn = false;
 
         // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
-        if (!bShowAllOnMap && !s_wasOn)
+        if (!bShowAllPlayers && !s_wasOn)
             return;
 
         // Blindaje: libera todos los local refs de este frame al salir.
@@ -1899,7 +1804,7 @@ namespace ESPRadar {
             return;
         }
 
-        if (bShowAllOnMap) {
+        if (bShowAllPlayers) {
             // Forzar ALL (4) cada frame en la copia cliente de la opcion (el server
             // usa la suya; cambiar la copia local solo afloja el filtro de render).
             jobject serverOptionsObj = env->CallStaticObjectMethod(s_serverOptionsClass, s_serverOptionsGetInstanceMethod);
@@ -2065,7 +1970,7 @@ namespace ESPRadar {
         static bool s_wasOn = false;
 
         // Si esta apagado y nunca estuvo encendido: no hacer nada (evita JNI por frame).
-        if (!bShowAllOnMap && !s_wasOn)
+        if (!bShowAllPlayers && !s_wasOn)
             return;
 
         // Blindaje: libera todos los local refs de este frame al salir.
@@ -2199,7 +2104,7 @@ namespace ESPRadar {
             }
         }
 
-        jboolean want = bShowAllOnMap ? (jboolean)1 : (jboolean)0;
+        jboolean want = bShowAllPlayers ? (jboolean)1 : (jboolean)0;
 
         auto setLayerOnWorldMap = [&](jobject uiWorldMapObj) {
             if (uiWorldMapObj == nullptr || s_uiWorldMapGetAPIv1Method == nullptr || s_uiWorldMapV1SetBooleanMethod == nullptr)
@@ -2257,7 +2162,7 @@ namespace ESPRadar {
             env->ExceptionClear( );
         }
 
-        s_wasOn = bShowAllOnMap;
+        s_wasOn = bShowAllPlayers;
     }
 
     // Safe Teleport (v0.3.22, Fase 5): teletransporte smooth al clic en el mapa M.
@@ -5855,9 +5760,10 @@ namespace ESPRadar {
             localPosCopy = g_LocalPlayerPos;
             entitiesCopy = g_Entities;
             containerItemsCopy = g_ContainerItems;
-            // Con "Show Map Players ALL" / "Show All On Map" activos leemos el cache
-            // persistente (sobrevive a la purga de 5s del juego), no g_MapPlayers.
-            if (bShowMapPlayersAll || bShowAllOnMap) {
+            // Con "Show All Players" activo leemos el cache persistente (sobrevive a
+            // la purga de 5s del juego); es la fuente siempre usada por el HUD (el
+            // feed pasa por el scan IDToPlayerMap + ApplyRadioPositions ~3s).
+            if (bShowAllPlayers) {
                 mapPlayersCopy.reserve(g_MapPlayerCache.size( ));
                 for (const auto& kv : g_MapPlayerCache) {
                     const auto& e = kv.second;
@@ -5872,8 +5778,6 @@ namespace ESPRadar {
                     mp.disguised = e.disguised;
                     mapPlayersCopy.push_back(mp);
                 }
-            } else {
-                mapPlayersCopy = g_MapPlayers;
             }
 
             // Dedupe (Causa 3): "Nearby Players" ya muestra a los jugadores en rango
@@ -5941,9 +5845,9 @@ namespace ESPRadar {
                 }
             }
 
-            if (bShowMapPlayersList) {
+            if (bShowAllPlayers) {
                 ImGui::Spacing( );
-                ImGui::TextColored(ImVec4(0.6f, 0.9f, 0.4f, 1.0f), "Map Players (%s) (%d):", bShowMapPlayersAll ? "AllConnected" : "WorldMapRemotePlayers", (int)mapPlayersCopy.size( ));
+                ImGui::TextColored(ImVec4(0.6f, 0.9f, 0.4f, 1.0f), "Map Players (AllConnected) (%d):", (int)mapPlayersCopy.size( ));
 
                 if (mapPlayersCopy.empty( )) {
                     ImGui::TextDisabled("  No remote players on map");

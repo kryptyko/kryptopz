@@ -125,9 +125,14 @@ namespace KryptopzConfig {
         else if (key == "bShowLocalCoords") bShowLocalCoords = bv;
         else if (key == "bShowNearbyPlayersList") bShowNearbyPlayersList = bv;
         else if (key == "bShowNearbyZombiesList") bShowNearbyZombiesList = bv;
-        else if (key == "bShowMapPlayersList") bShowMapPlayersList = bv;
-        else if (key == "bShowMapPlayersAll") bShowMapPlayersAll = bv;
-        else if (key == "bShowAllOnMap") bShowAllOnMap = bv;
+        else if (key == "bShowAllPlayers") bShowAllPlayers = bv;
+        // Migracion v0.3.32: los toggles viejos de jugadores en el .cfg se combinan.
+        // bShowMapPlayersAll / bShowAllOnMap prendian el pipeline completo; cualquiera
+        // de los dos ON migra a bShowAllPlayers. bShowMapPlayersList (HUD censurado
+        // vanilla) se ignora porque el HUD ahora esta ligado al toggle unico.
+        else if (key == "bShowMapPlayersAll" && bv) bShowAllPlayers = true;
+        else if (key == "bShowAllOnMap" && bv) bShowAllPlayers = true;
+        else if (key == "bShowMapPlayersList") { /* obsoleto: se ignora en v0.3.32 */ }
         else if (key == "bRefreshViaRadio") bRefreshViaRadio = bv;
         else if (key == "fMapPlayersCacheTTL") fMapPlayersCacheTTL = std::stof(value);
         else if (key == "bShowJNIDebug") bShowJNIDebug = bv;
@@ -263,9 +268,7 @@ namespace KryptopzConfig {
         file << "bShowLocalCoords=" << (bShowLocalCoords ? "1" : "0") << "\n";
         file << "bShowNearbyPlayersList=" << (bShowNearbyPlayersList ? "1" : "0") << "\n";
         file << "bShowNearbyZombiesList=" << (bShowNearbyZombiesList ? "1" : "0") << "\n";
-        file << "bShowMapPlayersList=" << (bShowMapPlayersList ? "1" : "0") << "\n";
-        file << "bShowMapPlayersAll=" << (bShowMapPlayersAll ? "1" : "0") << "\n";
-        file << "bShowAllOnMap=" << (bShowAllOnMap ? "1" : "0") << "\n";
+        file << "bShowAllPlayers=" << (bShowAllPlayers ? "1" : "0") << "\n";
         file << "bRefreshViaRadio=" << (bRefreshViaRadio ? "1" : "0") << "\n";
         file << "fMapPlayersCacheTTL=" << fMapPlayersCacheTTL << "\n";
         file << "bShowJNIDebug=" << (bShowJNIDebug ? "1" : "0") << "\n";

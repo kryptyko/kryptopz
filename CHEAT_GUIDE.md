@@ -110,11 +110,9 @@ Fuerza cada stat malo a 0. Sin godmode e **indetectable en MP** (los stats son c
 | **Enable HUD Overlay** | HUD de info en pantalla (coordenadas, jugadores, zombies, JNI debug) |
 | **Show Local Coords** | Muestra tus coordenadas X/Y/Z |
 | **Show Nearby Players** | Lista HUD de jugadores en rango |
-| **Show Map Players (WorldMap)** | Lista HUD de jugadores del mapa (solo tu facción — limitación del server) |
-| **Show Map Players ALL (sin faccion)** | Lista HUD de TODOS los jugadores conectados (fuente `IDToPlayerMap`, sin censura) |
-| **Show All On Map (mapa M)** | El mapa vanilla del juego (tecla M) dibuja a todos los conectados sin censura de facción ni distancia |
+| **Show All Players (Mapa M + HUD)** | Muestra a TODOS los conectados sin censura de facción ni distancia: en el HUD (lista AllConnected, fuente `IDToPlayerMap` + cache + refresco radio) y dibujados en el mapa vanilla del juego (tecla M, reutiliza el render nativo de `UIWorldMap`) |
 | **Refresco Radio (~3s)** | Refresca la posición de jugadores lejanos cada ~3s vía datos de VOIP/radio (para mantener frescos los puntos del mapa M/HUD) |
-| **Cache TTL (s)** (30–900) | Cuánto vive un jugador en el cache antes de purgarse (default 300/30s) |
+| **Cache TTL (s)** (30–900) | Cuánto vive un jugador en el cache antes de purgarse (default 30s) |
 | **Show Nearby Zombies** | Lista HUD de zombis cercanos |
 | **Show JNI Debug** | Sección de telemetría (refs JNI, memoria del proceso y heap de la JVM) |
 
@@ -191,6 +189,6 @@ Muestra estado de la licencia: **Licencia**, tiempo restante y el HWID de la má
 | El menú no aparece | Pulsa **Insert**. Si inyectaste con una licencia ya activa, la DLL abre el overlay directo |
 | Overlay desaparece tras cambiar resolución | Pulsa **Home** (re-inicializa hooks) |
 | El HUD/checkboxes debug no se ven | Activa **Ctrl + Shift + F9** (modo desarrollador) |
-| Congelaciones tras varios minutos | Es normal con caches grandes: baja **Cache TTL** o apaga "Show All On Map" |
+| Congelaciones tras varios minutos | Es normal con caches grandes: baja **Cache TTL** o apaga "Show All Players" |
 | El juego cierra con Out Of Memory | Revisa el `-Xmx` del `ProjectZomboid64.json` (10 GB configurados) |
 | El radar no muestra a los lejanos | Es por diseño: el radar 2D solo muestra jugadores dentro de "Max Dist"; los lejanos se ven en el mapa M y el HUD |
