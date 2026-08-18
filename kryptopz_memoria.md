@@ -1082,3 +1082,29 @@ Se investigó y planificó un **editor de perks** (sliders 0-10 por skill + Max 
 - Plan completo (archivos, persistence `PerkLevels=Name=10;...`, v0.3.31) quedó documentado para un eventual **reintento SP-only**.
 
 > 📌 Detalle técnico completo en el vault → [[Editor_Perks_Kryptopz]]
+
+---
+
+## 39. Fix de Nombres Duplicados / "player" Genérico en Radar y HUD (v0.3.31)
+
+**Síntomas reportados**: (1) nombres duplicados en radar/HUD/mapa M; (2) los jugadores lejanos se veían **todos como "player"** hasta entrar en rango.
+
+### Causas raíz (mira el diagnóstico)
+1. **Nombre "Player" de los lejanos**: los lejanos no llegan al scan `IDToPlayerMap` (purga MP 5s); su única fuente era `ApplyRadioPositions` (`VoiceManagerData.data`, ~3s), que **no trae nombre** → fallback duro `entry.name = "Player"` en esp_radar.cpp (antiguo :2928-2929).
+2. **Fantasma onlineId 0**: `ApplyRadioPositions` indexaba `oid = (short)i` **sin filtrar** `oid != 0`; la entrada 0 del ArrayList es el **host** (padding de `VoiceManagerData.get()`), que aparecía como un jugador llamado "Player" en el HUD AllConnected pero se salteaba en la inyección del mapa M (esp_radar.cpp:1949 `if (mp.onlineID == 0) continue`) → inconsistencia HUD vs mapa.
+3. **Duplicados HUD**: un jugador en rango aparecía en "Nearby Players" (g_Entities) y en "Map Players (AllConnected)" (cache) a la vez.
+4. **Mapa M usa nombre en blanco**: `ApplyWorldMapAllPlayers` inyectaba `"?"` cuando `mp.name` estaba vacío → nombres ilegibles.
+
+### Fix (todo client-side, indetectable)
+- **`ResolveRemotePlayerName(JNIEnv*, short)`** (nuevo helper, patrón cache global refs, `FindClassSafe`): lee `WorldMapRemotePlayers.instance.getPlayerByID(oid).getUsername()` → nombre real para facción/safehouse (los que tienen full data). Solo lectura.
+- **`ApplyRadioPositions`**: `if (oid != 0 && oid != localOnlineId && ...)` (skip host fantasma); si `entry.name` está vacío se resuelve con `ResolveRemotePlayerName` (si devuelve vacío o `"???"` se deja vacío para que el render muestre `Player #<oid>`; **nunca** se escribe el genérico "Player").
+- **HUD (`RenderOverlay`)**: en el cache (`bShowMapPlayersAll || bShowAllOnMap`) se `continue` en `onlineID == 0`; **dedupe** contra "Nearby Players" por nombre (`std::unordered_set`, usernames únicos) para que un jugador en rango no aparezca en ambas secciones; display `Player #<oid>` cuando no hay nombre (antes "???").
+- **Radar 2D (`RenderRadar`)**: nuevos **markers de jugadores lejanos** (fuera de `fESPMaxDistance`, no están en `g_Entities`): snapshot del cache bajo mutex, se dibujan con `AddCircle` (borde, clamp a `radius-5`) + nombre real o `Player #<oid>` → ahora los lejanos quedan **localizables en el minimapa** sin entrar en rango.
+- **Mapa M (`ApplyWorldMapAllPlayers`)**: fallback de `setFullData` pasa de `"?"` a `Player #<oid>` (el nombre real ya llega vía cache/resolución).
+
+### Archivos
+- `esp_radar.cpp`: `#include <unordered_set>`, `ResolveRemotePlayerName` (helper, cache global refs), filtros `oid != 0` en `ApplyRadioPositions`/HUD, dedupe HUD, markers de lejanos en `RenderRadar`, fallback `Player #<oid>` en mapa M.
+- `version.hpp`: v0.3.31.
+- Snapshot: `KryptopzRelease.dll_v0.3.31_20260818_143328.dll`.
+
+> 📌 Detalle técnico completo en el vault → [[Debug_Coordenadas_Jugadores_WorldMap]] y [[Radar_2D_y_Brujula_Kryptopz]]

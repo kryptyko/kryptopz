@@ -10,6 +10,7 @@
 #include <cmath>
 #include <iostream>
 #include <random>
+#include <unordered_set>
 
 // Telemetria anti-fuga: memoria privada del proceso (tabla de local refs + nativo).
 #include <windows.h>
@@ -1960,7 +1961,7 @@ namespace ESPRadar {
                 env->ExceptionClear( );
 
                 if (!hasFullData && s_setFullDataMethod != nullptr) {
-                    jstring nameJStr = env->NewStringUTF(mp.name.empty( ) ? "?" : mp.name.c_str( ));
+                    jstring nameJStr = env->NewStringUTF(mp.name.empty( ) ? ("Player #" + std::to_string((int)mp.onlineID)).c_str( ) : mp.name.c_str( ));
                     jstring emptyJStr = env->NewStringUTF("");
                     if (nameJStr != nullptr && emptyJStr != nullptr) {
                         env->CallVoidMethod(
@@ -2732,6 +2733,93 @@ namespace ESPRadar {
     // Se llama cada ciclo desde Update(); el cache g_MapPlayerCache alimenta el HUD
     // y ApplyWorldMapAllPlayers, asi que los jugadores lejanos dejan de tener la
     // posicion congelada (hasta el TTL) y se refrescan en tiempo real (~3s).
+    // Resuelve el nombre real de un jugador lejano leyendo WorldMapRemotePlayers
+    // (la lista remota a la que el server manda posiciones; si ya tiene full data,
+    // su username es el real). El radioData del VOIP NO trae nombre, asi que sin
+    // esto los lejanos quedarian con el fallback generico "Player". Solo lectura.
+    std::string ResolveRemotePlayerName(JNIEnv* env, short oid) {
+        if (env == nullptr)
+            return "";
+
+        static jclass s_wmrpClass = nullptr;
+        static jclass s_wmrpPlayerClass = nullptr;
+        static jfieldID s_instanceField = nullptr;
+        static jmethodID s_getPlayerByIDMethod = nullptr;
+        static jmethodID s_getUsernameMethod = nullptr;
+
+        if (s_wmrpClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayers");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                return "";
+            }
+            s_wmrpClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+        if (s_instanceField == nullptr) {
+            s_instanceField = env->GetStaticFieldID(s_wmrpClass, "instance", "Lzombie/worldMap/WorldMapRemotePlayers;");
+            if (env->ExceptionCheck( ) || s_instanceField == nullptr) {
+                env->ExceptionClear( );
+                s_instanceField = nullptr;
+                return "";
+            }
+        }
+        if (s_getPlayerByIDMethod == nullptr) {
+            s_getPlayerByIDMethod = env->GetMethodID(s_wmrpClass, "getPlayerByID", "(S)Lzombie/worldMap/WorldMapRemotePlayer;");
+            if (env->ExceptionCheck( ) || s_getPlayerByIDMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getPlayerByIDMethod = nullptr;
+                return "";
+            }
+        }
+        if (s_wmrpPlayerClass == nullptr) {
+            jclass localClass = FindClassSafe(env, "zombie/worldMap/WorldMapRemotePlayer");
+            if (localClass == nullptr) {
+                env->ExceptionClear( );
+                return "";
+            }
+            s_wmrpPlayerClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+        }
+        if (s_getUsernameMethod == nullptr) {
+            s_getUsernameMethod = env->GetMethodID(s_wmrpPlayerClass, "getUsername", "()Ljava/lang/String;");
+            if (env->ExceptionCheck( ) || s_getUsernameMethod == nullptr) {
+                env->ExceptionClear( );
+                s_getUsernameMethod = nullptr;
+                return "";
+            }
+        }
+
+        jobject instanceObj = env->GetStaticObjectField(s_wmrpClass, s_instanceField);
+        if (env->ExceptionCheck( ) || instanceObj == nullptr) {
+            env->ExceptionClear( );
+            return "";
+        }
+
+        jobject remoteObj = env->CallObjectMethod(instanceObj, s_getPlayerByIDMethod, oid);
+        env->DeleteLocalRef(instanceObj);
+        if (env->ExceptionCheck( ) || remoteObj == nullptr) {
+            env->ExceptionClear( );
+            return "";
+        }
+
+        jstring nameJStr = (jstring)env->CallObjectMethod(remoteObj, s_getUsernameMethod);
+        env->DeleteLocalRef(remoteObj);
+        if (env->ExceptionCheck( ) || nameJStr == nullptr) {
+            env->ExceptionClear( );
+            return "";
+        }
+
+        std::string result;
+        const char* nameCStr = env->GetStringUTFChars(nameJStr, nullptr);
+        if (nameCStr != nullptr) {
+            result = nameCStr;
+            env->ReleaseStringUTFChars(nameJStr, nameCStr);
+        }
+        env->DeleteLocalRef(nameJStr);
+        return result;
+    }
+
     void ApplyRadioPositions(JNIEnv* env) {
         if (env == nullptr)
             return;
@@ -2921,12 +3009,23 @@ namespace ESPRadar {
                     env->ExceptionClear( );
 
                     short oid = (short)i;
-                    if (oid != localOnlineId && (rx != 0 || ry != 0)) {
+                    // Skip oid == 0: la entrada 0 del ArrayList es el indice del host
+                    // (padding de VoiceManagerData.get()), un fantasma sin posicion propia
+                    // que se mostraria como un jugador mas llamado "Player".
+                    if (oid != 0 && oid != localOnlineId && (rx != 0 || ry != 0)) {
                         std::lock_guard<std::mutex> cacheLock(g_DataMutex);
                         auto& entry = g_MapPlayerCache[oid];
                         // Preservar nombre/invisible/disguised del scan IDToPlayerMap si existen.
-                        if (entry.name.empty( ))
-                            entry.name = "Player";
+                        // Si no los hay, resolver el nombre real desde WorldMapRemotePlayers
+                        // (solo faccion/safehouse lo tienen; el resto queda vacio y el render
+                        // muestra "Player #<oid>" en vez del generico y ambiguo "Player").
+                        if (entry.name.empty( )) {
+                            std::string resolved = ResolveRemotePlayerName(env, oid);
+                            if (resolved.empty( ) || resolved == "???")
+                                entry.name.clear( );
+                            else
+                                entry.name = resolved;
+                        }
                         entry.x = static_cast<float>(rx);
                         entry.y = static_cast<float>(ry);
                         entry.onlineID = oid;
@@ -5624,6 +5723,58 @@ namespace ESPRadar {
                     draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(200, 230, 255, A(255)), drawText.c_str( ));
                 }
             }
+
+            // Jugadores lejanos (fuera de fESPMaxDistance): no estan en g_Entities (el
+            // scan solo manda los de rango cercano), pero el cache persistente + radio
+            // mantienen su posicion. Se marcan en el borde del radar con nombre real
+            // (o "Player #<oid>") para localizarlos sin entrar en rango.
+            std::vector<WorldMapPlayerData> farCache;
+            {
+                std::lock_guard<std::mutex> lock(g_DataMutex);
+                farCache.reserve(g_MapPlayerCache.size( ));
+                for (const auto& kv : g_MapPlayerCache) {
+                    const auto& e = kv.second;
+                    if (e.onlineID == 0)
+                        continue; // fantasma host
+                    float dx = e.x - localPosCopy.x;
+                    float dy = e.y - localPosCopy.y;
+                    float d = std::sqrt(dx * dx + dy * dy);
+                    if (d <= fESPMaxDistance)
+                        continue; // ya dibujado arriba (g_Entities)
+                    WorldMapPlayerData mp;
+                    mp.name = e.name;
+                    mp.x = e.x;
+                    mp.y = e.y;
+                    mp.onlineID = e.onlineID;
+                    farCache.push_back(mp);
+                }
+            }
+            if (localPosCopy.valid) {
+                for (const auto& mp : farCache) {
+                    float dx = mp.x - localPosCopy.x;
+                    float dy = mp.y - localPosCopy.y;
+
+                    float rx, ry;
+                    if (bRadarIsometric) {
+                        rx = (dx - dy) * fRadarScale;
+                        ry = (dx + dy) * (fRadarScale * 0.5f);
+                    } else {
+                        rx = dx * fRadarScale;
+                        ry = dy * fRadarScale;
+                    }
+
+                    float distFromCenter = std::sqrt(rx * rx + ry * ry);
+                    if (distFromCenter > radius - 5.0f && distFromCenter > 0.001f) {
+                        rx = (rx / distFromCenter) * (radius - 5.0f);
+                        ry = (ry / distFromCenter) * (radius - 5.0f);
+                    }
+
+                    ImVec2 dotPos = ImVec2(center.x + rx, center.y + ry);
+                    draw->AddCircle(dotPos, 3.5f, ImColor(90, 200, 255, A(230)), 8, 1.5f);
+                    std::string drawText = mp.name.empty( ) ? "Player #" + std::to_string((int)mp.onlineID) : mp.name;
+                    draw->AddText(ImVec2(dotPos.x + 5.0f, dotPos.y - 5.0f), ImColor(140, 220, 255, A(230)), drawText.c_str( ));
+                }
+            }
         }
 
         ImGui::End( );
@@ -5762,6 +5913,8 @@ namespace ESPRadar {
                 mapPlayersCopy.reserve(g_MapPlayerCache.size( ));
                 for (const auto& kv : g_MapPlayerCache) {
                     const auto& e = kv.second;
+                    if (e.onlineID == 0)
+                        continue; // fantasma host (padding de VoiceManagerData)
                     WorldMapPlayerData mp;
                     mp.name = e.name;
                     mp.x = e.x;
@@ -5773,6 +5926,24 @@ namespace ESPRadar {
                 }
             } else {
                 mapPlayersCopy = g_MapPlayers;
+            }
+
+            // Dedupe (Causa 3): "Nearby Players" ya muestra a los jugadores en rango
+            // (g_Entities). Quitamos de "Map Players" los que coinciden por nombre
+            // (usernames unicos en PZ) para que no aparezcan dos veces en el HUD.
+            std::unordered_set<std::string> nearbyPlayerNames;
+            for (const auto& ent : entitiesCopy)
+                if (ent.isPlayer && !ent.name.empty( ))
+                    nearbyPlayerNames.insert(ent.name);
+            if (!nearbyPlayerNames.empty( )) {
+                std::vector<WorldMapPlayerData> filtered;
+                filtered.reserve(mapPlayersCopy.size( ));
+                for (auto& mp : mapPlayersCopy) {
+                    if (!mp.name.empty( ) && nearbyPlayerNames.count(mp.name) != 0)
+                        continue;
+                    filtered.push_back(std::move(mp));
+                }
+                mapPlayersCopy = std::move(filtered);
             }
         }
 
@@ -5830,7 +6001,9 @@ namespace ESPRadar {
                     ImGui::TextDisabled("  No remote players on map");
                 } else {
                     for (const auto& mp : mapPlayersCopy) {
-                        std::string pName = mp.name.empty( ) ? "???" : mp.name;
+                        // Jugadores lejanos sin nombre conocido (sin sync de faccion):
+                        // "Player #<oid>" en vez del generico "???", distinguible.
+                        std::string pName = mp.name.empty( ) ? "Player #" + std::to_string((int)mp.onlineID) : mp.name;
                         if (mp.invisible) {
                             pName += " [INVIS]";
                         }
