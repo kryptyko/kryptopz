@@ -145,7 +145,7 @@ Riesgo residual aceptado: no-facción lejanos quedan con la posición congelada 
 
 ### Unificación de toggles de jugadores — `bShowAllPlayers` (v0.3.32)
 
-Los **3 toggles de jugadores** (v0.3.14 + v0.3.18 + v0.3.31) se consolidaron en **un solo checkbox "Show All Players (Mapa M + HUD)"** (`ESPRadar::bShowAllPlayers`, default `false`, persistido) en Visuals & Radar (DevMode, `render.hpp`):
+Los **3 toggles de jugadores** (v0.3.14 + v0.3.18 + v0.3.31) se consolidaron en **un solo checkbox "Show All Players (Mapa M + HUD)"** (`ESPRadar::bShowAllPlayers`, default `false`, persistido) en Visuals & Radar (`render.hpp`, sección normal, **sin** gate de DevMode):
 
 - **Eliminados**: `bShowWorldMapPlayersList`, `bShowMapPlayersAll` y `bShowAllOnMap` (3 toggles separados y semántica confusa). El archivo `.cfg` viejo con esas claves se ignora (no migra).
 - **Eliminado `g_MapPlayers`** (`vector<WorldMapPlayerData>` del scan): la única fuente era `IDToPlayerMap` y ahora el HUD y el mapa M leen directo del **cache persistente `g_MapPlayerCache`** (con `lastSeen`, TTL `fMapPlayersCacheTTL`) que sobrevive a la purga de 5s del juego y se refresca vía `ApplyRadioPositions` (~3s). Se eliminó también el bloque censurado `WorldMapRemotePlayers` del `Update()` y el gate de escaneo `bShowMapPlayersAll || bShowAllOnMap`.
@@ -242,7 +242,7 @@ Nuevo header `Client/src/sdk/config_store.hpp` que guarda la configuración en *
 - **Combo secreto `Ctrl + Shift + F9`** en `WndProc` (hooks.cpp) lo alterna; al activarlo fuerza `bEnableHUDOverlay = true`.
 - **Efectos**:
   1. `RenderOverlay()` (esp_radar.cpp) solo dibuja el HUD si `g_DevMode && bEnableHUDOverlay`.
-  2. Los checkboxes HUD/debug (HUD Overlay, Local Coords, Nearby Players/Map Players/Zombies, JNI Debug) en `player.hpp` solo se muestran con `g_DevMode`.
+   2. Los checkboxes HUD/debug (`Enable HUD Overlay`, `Show Local Coords`, `Show JNI Debug`) en `render.hpp` solo se muestran con `g_DevMode`. Los toggles de jugadores (`Show Nearby Players`, `Show All Players (Mapa M + HUD)`, `Show Nearby Zombies`) y sus sub-controles (`Refresco Radio`, `Cache TTL`) están en la sección normal de Visuals & Radar, visibles siempre que el menú esté abierto (no requieren DevMode).
   3. `RenderDebugWindow()` (gui.cpp) se renderiza cuando `g_DevMode` está activo (resucita el flag muerto `DebugWindow`).
 - `g_DevMode` también se persiste en el `.cfg` (sección `[Developer]`).
 
