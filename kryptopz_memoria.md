@@ -1085,7 +1085,19 @@ Se investigó y planificó un **editor de perks** (sliders 0-10 por skill + Max 
 
 ---
 
-## 39. Fix de Nombres Duplicados / "player" Genérico en Radar y HUD (v0.3.31)
+## 39. Guía de Compra — Windows Defender / Falso Positivo (v0.3.31+)
+
+El Injector es marcado como virus por **heurística de comportamiento** (inyección de DLL = mismo patrón que malware), no por contenido: cada build nuevo vuelve a ser detectado. Se preparó `BUYERS_GUIDE.md` (raíz del workspace) para repartir a compradores, con:
+
+- **Opción A (recomendada)**: exclusión de **carpeta** (no solo el .exe) en Seguridad de Windows + borrar del historial + SmartScreen "Ejecutar de todos modos". No apaga la protección.
+- **Opción B**: **Sordum Defender Control** (`DControl.exe`, sordum.org, portable) para desactivar Defender completo mientras se juega; aviso de que deja la PC sin protección y que un Windows Update lo reactiva.
+- **No se distribuye ni se escribe código que desactive AV programáticamente** — solo instrucciones al usuario final (práctica estándar del gremio).
+
+> 📌 Nota del vault → [[Guia_Compra_Windows_Defender_Kryptopz]]
+
+---
+
+## 40. Fix de Nombres Duplicados / "player" Genérico en Radar y HUD (v0.3.31)
 
 **Síntomas reportados**: (1) nombres duplicados en radar/HUD/mapa M; (2) los jugadores lejanos se veían **todos como "player"** hasta entrar en rango.
 
