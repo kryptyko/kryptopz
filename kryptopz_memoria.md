@@ -20,6 +20,16 @@ Esto garantizó acceso total a la estructura interna del juego.
 
 > 📌 Detalle técnico completo en el vault → `F:\memoria\memoria\JNI_ClassLoader_y_Extraccion_Entidades_PZ.md`
 
+### Race de `ArrayList.get(i)` en el scan de zombies (v0.3.33)
+
+Al unificar los toggles en `bShowAllPlayers` (v0.3.32), el scan `IDToPlayerMap` + HUD de jugadores volvió activo por defecto en `.cfg` migrados → más JNI por frame → la **race latente** del scan de `IsoCell.getZombieList()` (`ArrayList` vivo mutado por el juego entre el `size()` y el `get(i)`) dejó de ser académica y crasheaba (`java.lang.IndexOutOfBoundsException: index 51`, zombies). El `ArrayList.get(i)` con `i` fijo sobre un `count` capturado una sola vez pega cuando el juego borra/respawnea un zombie mid-scan.
+
+- **Fix defensivo** en `esp_radar.cpp` (scan `getZombieList`): dentro del loop se **vuelve a leer `size()` cada iteración** y se **rompe** si `i >= liveCount` o si `ArrayList.get(i)` lanza/`checkException` captura → corta el scan en vez de seguir sobre índices inconsistentes.
+- Nota técnica: un puro `IndexOutOfBoundsException` Java **no crashea el proceso JNI** (es recoverable vía `ExceptionCheck`/`ExceptionClear`). Si el proceso sigue cerrándose, el sitio real del crash está en un `hs_err_pid*.log` del JVM y hay que validar allí; el fix corrige la causa raíz del index-overflow en cualquier caso.
+- El mismo patrón (live `ArrayList` + `size()` fijo + `get(j)`) existe en el items-scan (`getWorldObjects`/`getObjects` en grid squares), pero está throttled a 1Hz (colisión ~50x menos frecuente) y allí `checkException` ya captura.
+
+> 📌 Nota del vault → [[Sistema_Personajes_Zombis]]
+
 ---
 
 ## 2. Extracción de Entidades (Zombies y Jugadores)

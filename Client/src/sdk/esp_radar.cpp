@@ -483,10 +483,28 @@ namespace ESPRadar {
                                         jmethodID zGetID = env->GetMethodID(isoZombieClass, "getID", "()I");
                                         checkException("GetMethodID IsoZombie getters");
 
-                                        for (int i = 0; i < count; ++i) {
+                                        for (int i = 0; ; ++i) {
+                                            // El juego muta IsoCell.getZombieList() (ArrayList vivo) entre el
+                                            // size() inicial y el get(i): volver a checkear size cada iteracion
+                                            // y romper antes de ArrayList.get(i) para evitar IndexOutOfBounds
+                                            // (ej. zombie que muere/respawnea durante el scan; idx 51).
+                                            if (i >= count)
+                                                break;
+                                            int liveCount = env->CallIntMethod(zombieListObj, sizeMethod);
+                                            if (env->ExceptionCheck( )) {
+                                                env->ExceptionClear( );
+                                                checkException("CallIntMethod live size (Zombie) -> abort scan");
+                                                break;
+                                            }
+                                            if (i >= liveCount)
+                                                break;
+
                                             jobject zombieObj = env->CallObjectMethod(zombieListObj, getMethod, i);
-                                            if (checkException("CallObjectMethod ArrayList.get (Zombie)") || zombieObj == nullptr)
-                                                continue;
+                                            if (checkException("CallObjectMethod ArrayList.get (Zombie)") || zombieObj == nullptr) {
+                                                // ArrayList.get(i) lanzó o devolvió null (lista mutada mid-scan):
+                                                // cortar el scan para no seguir leyendo indices inconsistentes.
+                                                break;
+                                            }
 
                                             bool dead = false;
                                             if (zIsDead != nullptr) {
