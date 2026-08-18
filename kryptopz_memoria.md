@@ -1070,3 +1070,15 @@ El toggle **"Unlimited Ammo"** (Player) ahora también incluye el **no-jam integ
 - Working tree == fuente `f61a2bf` (diff vacío en `Client/src`).
 - DLL activa `Client\Build\Release\KryptopzRelease.dll` == snapshot `v0.3.28_20260816_223251` (mismo hash).
 - **Reimplementar en el futuro**: No-Jam quedó (v0.3.28). Para reintentar Silencer MP / No Bad Moodles per-frame: hacerlo **liviano** (detección del disparo puntual en vez de pump; y aplicar moodles solo cuando hay toggle activo y con throttle) y probar aislado antes de integrar.
+
+---
+
+## 38. Editor de Perks — DESCARTADO (no aplica en MP)
+
+Se investigó y planificó un **editor de perks** (sliders 0-10 por skill + Max All/Reset) y se **descartó** porque en **MP los perks son server-authoritative**: el server re-sincroniza XP + `perkList` cada ~1s (`syncXp` → `PlayerXpPacket.parse` → `getXp().load()` que hace `perkList.clear()` y reconstruye, IsoGameCharacter.java:18315) → cualquier nivel escrito client-side se borra en ≤1s. La vía stealth (`SetIntField` sobre `PerkInfo.level`, evitando `GameClient.sendPerks`) no viaja por red → **no lo aplica** el server.
+
+- **SP sí funcionaría 100%** (`setPerkLevelDebug(Perk, int)` crea la entrada en `perkList` y persiste en save; IsoGameCharacter.java:5452).
+- API clave verificada: `PerkFactory.PerkList` (enumerable, PerkFactory.java:12), `Perk.getParent()` para filtrar hojas, `getPerkInfo(Perk)` → `PerkInfo.level` (`public int`, :17901).
+- Plan completo (archivos, persistence `PerkLevels=Name=10;...`, v0.3.31) quedó documentado para un eventual **reintento SP-only**.
+
+> 📌 Detalle técnico completo en el vault → [[Editor_Perks_Kryptopz]]
