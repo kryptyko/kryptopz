@@ -55,7 +55,6 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
                 ESPRadar::ApplyItemRepair(env);
                 ESPRadar::ApplyRemotePlayerGlow(env);
                 ESPRadar::ApplyAlwaysDay(env);
-                ESPRadar::ApplyNoBadMoodles(env);
                 ESPRadar::ApplyFullBright(env);
                 ESPRadar::ApplyWorldMapAllPlayers(env);
                 ESPRadar::ApplyWorldMapLayers(env);
@@ -73,7 +72,6 @@ static BOOL WINAPI hkWglSwapBuffers(HDC Hdc) {
                 ESPRadar::ApplyItemRepair(env);
                 ESPRadar::ApplyRemotePlayerGlow(env);
                 ESPRadar::ApplyAlwaysDay(env);
-                ESPRadar::ApplyNoBadMoodles(env);
                 ESPRadar::ApplyFullBright(env);
                 ESPRadar::ApplyWorldMapAllPlayers(env);
                 ESPRadar::ApplyWorldMapLayers(env);
