@@ -5,10 +5,12 @@
 #include <vector>
 #include <fstream>
 #include <iterator>
+#include <atomic>
 #include "utils.hpp"
 #include "xorstr.hpp"
 #include "../Client/src/sdk/license/hwid.hpp"
 #include "../Client/src/sdk/license/license.hpp"
+#include "../tools/license/network.hpp"
 
 #define INJECTOR_VERSION_MAJOR 1
 #define INJECTOR_VERSION_MINOR 0
@@ -95,6 +97,100 @@ namespace {
         return r.status == KryptopzLicense::LicenseStatus::VALID;
     }
 
+    // ---- Licencia online (worker Cloudflare) ----
+    // La DLL sigue siendo el hard-gate offline. El online es una capa delantera
+    // del Injector: si no hay red/disponibilidad del worker, se permite entrar
+    // con el token (o el offline) y solo se avisa con un warning.
+
+    enum class OnlineStatus {
+        CHECKING = 0,   // aun no termino el chequeo
+        OK,             // validada online, token vigente
+        GRACE,          // sin red -> se procede con el cache/offline
+        HARD_FAIL,      // el worker rechazo la licencia (firma/HWID/expirada)
+    };
+
+    std::atomic<OnlineStatus> g_onlineStatus{OnlineStatus::CHECKING};
+
+    // Lee las 2 lineas de license.lic (payload + firma) para /activate.
+    bool ReadLicenseLines(std::string& payload, std::string& sig) {
+        std::string content = ReadFileContent(KryptopzLicense::GetLicenseFilePath());
+        if (content.empty())
+            return false;
+        size_t nl = content.find('\n');
+        if (nl == std::string::npos)
+            return false;
+        payload = content.substr(0, nl);
+        if (!payload.empty() && payload.back() == '\r')
+            payload.pop_back();
+        sig = content.substr(nl + 1);
+        if (!sig.empty() && sig.back() == '\r')
+            sig.pop_back();
+        return !payload.empty() && !sig.empty();
+    }
+
+    // Ejecuta el flujo online. Se ejecuta en un thread de fondo para no
+    // bloquear el arranque del Injector mientras espera al proceso del juego.
+    void CheckLicenseOnline(const std::string& hwid) {
+        const std::string token = KryptopzNet::ReadTokenFile();
+
+        if (!token.empty()) {
+            KryptopzNet::CheckResult chk = KryptopzNet::CheckToken(token);
+            if (chk.status == KryptopzNet::NetStatus::OK && chk.httpStatus == 200) {
+                g_onlineStatus.store(OnlineStatus::OK);
+                return;
+            }
+            if (chk.status == KryptopzNet::NetStatus::TIMEOUT ||
+                chk.status == KryptopzNet::NetStatus::CONN_ERROR) {
+                // Sin red: grace con el token cacheado.
+                g_onlineStatus.store(OnlineStatus::GRACE);
+                return;
+            }
+            // Token expirado/invalido -> re-activar.
+        }
+
+        std::string payload;
+        std::string sig;
+        if (!ReadLicenseLines(payload, sig)) {
+            g_onlineStatus.store(OnlineStatus::HARD_FAIL);
+            return;
+        }
+
+        KryptopzNet::ActivateResult act = KryptopzNet::Activate(hwid, payload, sig);
+        if (act.status == KryptopzNet::NetStatus::OK && act.httpStatus == 200) {
+            KryptopzNet::WriteTokenFile(act.token);
+            g_onlineStatus.store(OnlineStatus::OK);
+            return;
+        }
+        if (act.status == KryptopzNet::NetStatus::TIMEOUT ||
+            act.status == KryptopzNet::NetStatus::CONN_ERROR) {
+            g_onlineStatus.store(OnlineStatus::GRACE);
+            return;
+        }
+        g_onlineStatus.store(OnlineStatus::HARD_FAIL);
+    }
+
+    // Muestra el estado del chequeo online y devuelve true si se puede inyectar.
+    bool IsOnlineCleared() {
+        // Espera (max ~15s) a que el chequeo en background termine.
+        for (int i = 0; i < 30 && g_onlineStatus.load() == OnlineStatus::CHECKING; ++i)
+            std::this_thread::sleep_for(500ms);
+
+        OnlineStatus st = g_onlineStatus.load();
+        if (st == OnlineStatus::OK) {
+            std::wcout << L"[+] Licencia verificada online. / License verified online.\n";
+            return true;
+        }
+        if (st == OnlineStatus::GRACE) {
+            std::wcout << L"[!] Sin conexion al servidor de licencias. Se procede con el token/offline. / No license server connection. Proceeding with cached token/offline.\n";
+            return true;
+        }
+        if (st == OnlineStatus::HARD_FAIL) {
+            std::wcout << L"[-] Licencia rechazada por el servidor (firma, HWID o expiracion). / License rejected by server (signature, HWID or expiry).\n";
+            return false;
+        }
+        return false;
+    }
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -143,7 +239,8 @@ int main(int argc, char* argv[]) {
 
     // Si ya hay una licencia valida instalada, inyectar directo (sin menus).
     // If a valid license is already installed, inject directly (no menus).
-    if (!IsLicenseValid()) {
+    bool licenseReady = IsLicenseValid();
+    if (!licenseReady) {
         std::wcout << L"===============================================\n";
         std::wcout << L"[Kryptopz] No hay licencia valida instalada. / No valid license installed.\n";
         std::wcout << L"[Kryptopz] HWID: " << ToWide(hwid) << L"\n";
@@ -199,11 +296,23 @@ int main(int argc, char* argv[]) {
     }
     // ==========================================================
 
+    // ================= CHECK ONLINE =================
+    // Verificacion online against the worker (cloud front-layer). Non-blocking:
+    // corre en un thread de fondo mientras se espera al proceso del juego.
+    std::thread onlineCheck(CheckLicenseOnline, hwid);
+    onlineCheck.detach();
+
     while (is_running) {
         std::wcout << _XorStrW(L"[+] Looking for process ...") << "\n";
         std::this_thread::sleep_for(5s);
         const auto& game_process{ Injector::findProcesses(_XorStrW(L"ProjectZomboid64.exe")) };
         if (game_process.size() > 0) {
+            // Esperamos el veredicto online antes de inyectar (max ~15s).
+            if (!IsOnlineCleared()) {
+                std::wcout << L"[-] Inyeccion bloqueada por el servidor de licencias. / Injection blocked by the license server.\n";
+                std::this_thread::sleep_for(3s);
+                return 1;
+            }
             std::wcout << _XorStrW(L"[+] Injecting DLL -> ") << dll_path << "\n";
             for (auto& pid : game_process) {
                 std::wcout << _XorStrW(L"[+] Game Process found -> ") << pid << "\n";

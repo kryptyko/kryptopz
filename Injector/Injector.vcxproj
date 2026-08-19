@@ -156,6 +156,7 @@
     <ClCompile Include="utils.cpp" />
     <ClCompile Include="..\Client\src\sdk\license\hwid.cpp" />
     <ClCompile Include="..\Client\src\sdk\license\license.cpp" />
+    <ClCompile Include="..\tools\license\network.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="lazy_importer.hpp" />
@@ -164,6 +165,7 @@
     <ClInclude Include="..\Client\src\sdk\license\hwid.hpp" />
     <ClInclude Include="..\Client\src\sdk\license\license.hpp" />
     <ClInclude Include="..\Client\src\sdk\license\public_key.hpp" />
+    <ClInclude Include="..\tools\license\network.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
