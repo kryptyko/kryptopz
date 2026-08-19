@@ -1,0 +1,17 @@
+﻿name = "kryptopz-license"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+workers_dev = true
+
+[vars]
+PUBLIC_KEY = """-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2yBrBkdA0juFGStck72X
+zbD7QD+xlPY0F5q0YspQeio5Yt6855yqgpzZ+Qp/ELqmZ71rsTyD9qH3d8BsFGYU
+VQAg3fawyHXb7m8V6/FxDI1a6H+2JcKzjGQTfuiRE84bVDc/VxzH44clMdHGPW4p
+aCFD8VQIZJ2TDLP66RyE+uaaWgwY4cIIEftS9cE0db53wrkzFJf91CPlusbSrUnZ
+rfRRmi1/2oozbjXFHedcTBQ/sj61CjuJ8RFn7PiYop46pmWh5Mc6zQKx1Iesi+Qn
+XQFpTSjdfNSGsWe8sQ4E+sfonRqDpuC0g/TkN+LomwDThTmRPnH+VdX6CiJSHfAO
+WQIDAQAB
+-----END PUBLIC KEY-----"""
+
+# JWT_SECRET se define como Secret (wrangler secret put JWT_SECRET) - NO en este archivo.
