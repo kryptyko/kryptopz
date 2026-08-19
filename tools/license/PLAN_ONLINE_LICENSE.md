@@ -31,6 +31,7 @@ Migrar el sistema de licencias offline (HWID + RSA-2048, `license.lic`) a un mod
       → PARCIAL: **network lane verificado** con harness temporal (`test_net.exe`, cl.exe + winhttp.lib): `Activate` → 200 + JWT, `CheckToken` → ok, token inválido → 401 `invalid_token`. **Queda test manual**: activar toggle con licencia real y confirmar que el JWT se guarda en `%APPDATA%\Kryptopz\token.jwt` y que sin red entra en GRACE.
 - [x] **Paso 7** — Docs (`README.md` del worker, `kryptopz_memoria.md` §17, vault, `BUYERS_GUIDE.md`).
       → HECHO: `worker/README.md` (endpoints, deploy, seguridad), `kryptopz_memoria.md` §17 nueva subsección "Capa Online", vault `Sistema_Licencias_Kryptopz.md` + sección "Capa Online" + tags, `BUYERS_GUIDE.md` §4 (verificación online para compradores).
+      → EXTRA: `GUIA_VENDEDOR.md` + `GUIA_USUARIO_FINAL.md` (2 documentos separados: operativo de ventas con mapa de los 10 escenarios vs guía del usuario final para repartir al cliente).
 - [ ] **Paso 8** — Commits (A: worker, B: injector, C: docs).
 
 ---

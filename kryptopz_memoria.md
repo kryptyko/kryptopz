@@ -522,6 +522,7 @@ El comprador copia su HWID (opción `[1]`), el vendedor genera el `license.lic` 
 - El menú `[1..4]` de activación **no cambia**. Seller tooling (`gen_license.ps1`/`keygen_gui.bat`) sin cambios.
 - **Verificación network lane** (test harness `test_net.exe` contra el worker real): `Activate` → 200 + JWT(285 chars), `CheckToken` → `ok:true`, token inválido → 401 `invalid_token`. Test manual pendiente: inyección con licencia real + confirmar `token.jwt` en disco.
 - `get_pubkey.ps1` exporta la clave pública → `worker/public.pem` (PEM SPKI) + `license_test.lic` con validación offline doble.
+- **Guías de licencias (2 documentos separados)**: `tools/license/GUIA_VENDEDOR.md` (operativo de ventas: generar/enviar/debug + mapa de los 10 escenarios del comprador, offline/online/GRACE/HARD_FAIL) y `tools/license/GUIA_USUARIO_FINAL.md` (para repartir al cliente: primer uso, pegar/cargar licencia, inyección, sin-internet, tabla de errores, falso positivo). El generador GUI (`keygen_gui.bat`) y CLI (`gen_license.ps1`) siguen vigentes y son independientes de la capa online.
 
 ---
 
