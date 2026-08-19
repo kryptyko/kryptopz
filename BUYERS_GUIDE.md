@@ -83,24 +83,7 @@ cheats. Es una utilidad pública y gratuita (no es parte del Kryptopz).
 
 ---
 
-## 4. Verificación de licencia online (a partir de Injector v1.0.3)
-
-Al arrancar, el Injector **comprueba online** (cloud de licencias) que tu `license.lic`
-sigla siendo válida. **No necesitas hacer nada**; el flujo es automático:
-
-- **Con internet**: se valida contra el servidor y se guarda un token temporal
-  (`token.jwt`). Todo normal.
-- **Sin internet (o servidor caído)**: el Injector muestra un **aviso amarillo**
-  ("No connection... proceeding") y **entra igual** (modo offline). La licencia que
-  ya tenías instalada sigue funcionando.
-- Solo si la licencia es **rechazada** por el servidor (firma/HWID/vencimiento) se
-  bloquea la inyección — eso es señal de que la licencia no es válida para este PC.
-
-> El proceso del juego nunca se conecta a internet por esto; solo el Injector.
-
----
-
-## 5. Resumen rápido
+## 4. Resumen rápido
 
 | Situación | Qué hacer |
 |---|---|
@@ -112,7 +95,7 @@ sigla siendo válida. **No necesitas hacer nada**; el flujo es automático:
 
 ---
 
-## 6. Soporte
+## 5. Soporte
 
 Si después de seguir esta guía el Kryptopz sigue sin inyectar o tu AV bloquea algo más:
 - Comprueba que estás ejecutando el Injector como **administrador** (clic derecho →

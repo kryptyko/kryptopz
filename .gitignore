@@ -22,9 +22,3 @@ setup-portable.ps1
 # Licencias (clave privada secreta del vendedor + archivos .lic generados)
 keys/
 *.lic
-
-# Cloudflare Worker (licencias online): secretos locales y dependencias
-tools/license/worker/.dev.vars
-tools/license/worker/node_modules/
-tools/license/worker/.wrangler/
-tools/license/worker/package-lock.json
