@@ -509,6 +509,20 @@ El comprador copia su HWID (opción `[1]`), el vendedor genera el `license.lic` 
 
 > 📌 Detalle completo en el vault → [[Sistema_Licencias_Kryptopz]] y [[Proceso_Venta_Licencias_Kryptopz]]
 
+### Capa Online (Worker Cloudflare + JWT) — Injector v1.0.3 (deploy 2026-08-18)
+
+**Modelo online-first + offline grace**: la offline sigue siendo el **hard gate** (la DLL revalida en `OnProcessAttach`); el online es una **capa delantera del Injector** (nada de HTTP en el proceso del juego).
+
+- **Worker**: `tools/license/worker/` (Cloudflare Workers Free, `https://kryptopz-license.kryptyko.workers.dev`). `POST /activate` verifica la firma RSA-2048/SHA-256 del `license.lic` vía **WebCrypto** (clave pública embebida `PUBLIC_KEY` en `wrangler.toml [vars]`, nunca la privada) y emite **JWT HS256** (TTL 15 d). `GET /check?token=` valida firma+exp. `JWT_SECRET` = Cloudflare Secrets (no en git).
+- **network.{hpp,cpp}** en `tools/license/`: wrap **WinHttp** síncrono, **cero excepciones STL** (compatible `/EHs-c-` del Injector), timeouts 5/5/6s → sin red = GRACE. Funciones `Activate(hwid,payload,sig)` + `CheckToken(token)` + helpers `token.jwt` (`%APPDATA%\Kryptopz\token.jwt`).
+- **Flujo en `Injector.cpp`**: tras validar la licencia offline, `CheckLicenseOnline(hwid)` corre en un `std::thread` detach (non-blocking). Al encontrar el proceso, `IsOnlineCleared()` espera ≤15s el veredicto:
+  - **OK** (token vigente o `/activate` 200) → inyecta (cachea `token.jwt`).
+  - **GRACE** (timeout/sin red en check o activate) → aviso amarillo → inyecta igual (offline = backstop real).
+  - **HARD_FAIL** (worker responde y rechaza: `bad_signature`/`wrong_hwid`/`expired`) → **bloquea la inyección** y sale con código 1.
+- El menú `[1..4]` de activación **no cambia**. Seller tooling (`gen_license.ps1`/`keygen_gui.bat`) sin cambios.
+- **Verificación network lane** (test harness `test_net.exe` contra el worker real): `Activate` → 200 + JWT(285 chars), `CheckToken` → `ok:true`, token inválido → 401 `invalid_token`. Test manual pendiente: inyección con licencia real + confirmar `token.jwt` en disco.
+- `get_pubkey.ps1` exporta la clave pública → `worker/public.pem` (PEM SPKI) + `license_test.lic` con validación offline doble.
+
 ---
 
 ## 18. Zoom Máximo Ampliado "Max Zoom" (v0.3.5)
