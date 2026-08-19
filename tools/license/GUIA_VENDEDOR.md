@@ -52,8 +52,8 @@ KRY1|<HWID>|<epoch_expiración>
 ```
 
 Envío típico (vía web/Discord):
-- **Texto**: copiar del GUI como "2 líneas" → el comprador pega con `[2]`.
-- **Archivo**: enviar el `.lic` → el comprador usa `[3]` (drag&drop / ruta / Enter auto-scan).
+- **Texto**: copiar del GUI como "2 líneas" → el comprador pega en el campo de la ventana de activación.
+- **Archivo**: enviar el `.lic` → el comprador usa "Cargar archivo license.lic..." o lo arrastra a la ventana.
 
 ---
 
@@ -65,24 +65,25 @@ Envío típico (vía web/Discord):
 
 | # | Escenario del comprador | Qué muestra el Injector | Resultado |
 |---|---|---|---|
-| 1 | **Usuario nuevo, sin `license.lic`** | Menú interactivo `[1..4]` | Espera activación |
-| 2 | **Recibe y pega la licencia por texto** (opción `[2]`) | `[+] Licencia instalada y valida.` | Inyecta |
-| 3 | **Recibe el `.lic` y lo carga** (opción `[3]`, drag/drop o Enter) | `[+] Licencia instalada y valida.` | Inyecta |
-| 4 | **Licencia vencida** | `[-] No hay licencia valida` → menú | Re-activar con una nueva |
-| 5 | **Licencia de otro HWID** (`WRONG_HWID`) | Menú | Re-emitir para la máquina correcta |
-| 6 | **Archivo corrupto / firmada con otra clave** (`CORRUPT`) | Menú | Reenviar el `.lic` correcto |
-| 7 | **Reloj del sistema retrocedido** (`TAMPERED`) | Menú | Pedirle revisar la fecha del PC |
+| 1 | **Usuario nuevo, sin `license.lic`** | Diálogo de activación (ventana) | Espera activación |
+| 2 | **Recibe y pega la licencia por texto** | `[+] Licencia instalada y valida.` (cierra el diálogo) | Inyecta |
+| 3 | **Recibe el `.lic` y lo carga** (arrastra o botón "Cargar archivo") | `[+] Licencia instalada y valida.` | Inyecta |
+| 4 | **Licencia vencida** | Diálogo con "La licencia esta vencida." | Re-activar con una nueva |
+| 5 | **Licencia de otro HWID** (`WRONG_HWID`) | Diálogo con "El codigo es para otra maquina." | Re-emitir para la máquina correcta |
+| 6 | **Archivo corrupto / firmada con otra clave** (`CORRUPT`) | Diálogo con "Codigo invalido o corrupto." | Reenviar el `.lic` correcto |
+| 7 | **Reloj del sistema retrocedido** (`TAMPERED`) | Diálogo con "Reloj del sistema manipulado." | Pedirle revisar la fecha del PC |
 | 8 | **Juego abierto con la DLL ya inyectada** | `[+] Already injected.` | Nada que hacer (ya está dentro) |
 
 - Los escenarios 1–8 dependen **solo** de la capa offline (no requiere internet).
-- El único caso que muestra el menú con licencia presente es 4–7 (licencia instalada
+- El único caso que reabre el diálogo con licencia presente es 4–7 (licencia instalada
   pero inválida por vencimiento / HWID / corrupción / rollback).
 
 ---
 
 ## 5. Debug de una venta que falla (troubleshooting)
 
-1. ¿El usuario ve el **menú**? → la licencia no está instalada o no pasa offline:
+1. ¿Al usuario le **aparece la ventana de activación**? → la licencia no está
+   instalada o no pasa offline:
    - Chequea el HWID que firmaste vs el de la máquina (consola / `hwid.txt`).
    - Chequea que pegó/cargó la licencia correcta (2 líneas exactas).
    - Chequea la fecha del sistema del comprador (no debe estar atrasada: eso da `TAMPERED`).

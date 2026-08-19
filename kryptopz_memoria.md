@@ -485,15 +485,18 @@ Licencia **offline** HWID+RSA-2048 con expiración (7/15/30 días). El flujo de 
 - La DLL **mantiene el hard gate intacto** en `OnProcessAttach` (`dllmain.cpp`): si la licencia es inválida → `MessageBox` + `FreeLibraryAndExitThread` (nunca se inicializan hooks ni quedan toggles accesibles).
 - La DLL **revalida** en attach como segunda línea de defensa (el Injector no es imprescindible: el comprador podría inyectar la DLL por otra vía).
 
-### Flujo en `Injector.exe` (requiere admin, manifest `RequireAdministrator`)
-1. Calcula y muestra el **HWID** (también lo escribe en `%APPDATA%\Kryptopz\hwid.txt`).
-2. Si `License::Validate()` ≠ `VALID` → menú interactivo:
-   - `[1]` Copiar HWID al portapapeles (`CopyToClipboard`, CF_UNICODETEXT, UTF-8→UTF-16).
-   - `[2]` Pegar licencia desde el portapapeles (`GetClipboardText`).
-   - `[3]` Cargar `license.lic` (drag&drop, ruta escrita, o Enter → auto-scan en `APPDATA\Kryptopz`, carpeta del exe, Downloads, Desktop).
-   - `[4]` Salir.
-3. `WriteLicenseFile()` valida las 2 líneas (payload+firma) con `ValidateText()` y guarda en `%APPDATA%\Kryptopz\license.lic`.
+### Flujo en `Injector.exe` v1.1.0 (requiere admin, manifest `RequireAdministrator`)
+1. Calcula y muestra el **HWID** y lo copia al portapapeles al arrancar (también lo escribe en `%APPDATA%\Kryptopz\hwid.txt`).
+2. Si `License::Validate()` ≠ `VALID` → **diálogo Win32 de activación** (`Injector/license_dialog.hpp`, nuevo en v1.1.0, reemplaza el menú de consola `[1..4]`):
+   - **HWID en un EDIT solo-lectura monoespaciada seleccionable** (ratón / Ctrl+A+C) + botón **"Copiar HWID"** (`CopyToClipboard`).
+   - **Campo editable para pegar la licencia** (payload+firma, 2 líneas); preseed con el portapapeles solo si `LooksLikeLicense()` (empieza por `KRY1|`; si trae el HWID auto-copiado se ignora).
+   - Botón **"Cargar archivo license.lic..."** (`GetOpenFileNameW`, comdlg32) y **drag & drop** del archivo sobre la ventana (`DragAcceptFiles` + `WM_DROPFILES`).
+   - Botón **"Activar"** → `WriteLicenseFile()` valida las 2 líneas con `ValidateText()`; si `VALID` guarda en `%APPDATA%\Kryptopz\license.lic` y cierra; si no, muestra el motivo (CORRUPT/WRONG_HWID/EXPIRED/TAMPERED) en la línea de estado bilingüe. Botón **"Cancelar"** → sale.
+3. El diálogo devuelve `true` solo con licencia instalada; `false` → `return 0`.
 4. Solo tras activar (o si ya había licencia válida) entra al loop de búsqueda/inyección de `ProjectZomboid64.exe`.
+
+> **Layout del diálogo**: 600×430, centrado en el workarea, controles en Win32 puro
+> (STATIC/EDIT/BUTTON), fuente Consolas para los campos. Bilingüe ES/EN.
 
 ### Compartición de código (Client e Injector)
 - El Injector compila los **mismos** fuentes del license (`../Client/src/sdk/license/{hwid,license}.{hpp,cpp}` + `public_key.hpp`) → HWID/validación idénticos.
@@ -505,7 +508,7 @@ Licencia **offline** HWID+RSA-2048 con expiración (7/15/30 días). El flujo de 
 .\tools\license\new-key.ps1                                  # una vez: par RSA-2048
 .\tools\license\gen_license.ps1 -Hwid <HWID_64hex> -Days 30  # por venta
 ```
-El comprador copia su HWID (opción `[1]`), el vendedor genera el `license.lic` y se lo envía (pegar con `[2]` o arrastrar en `[3]`).
+El comprador copia su HWID (botón "Copiar HWID" del diálogo o auto-copy al arrancar), el vendedor genera el `license.lic` y se lo envía (pegar en el campo o arrastrar el archivo).
 
 > ⚠️ **Nota operativa**: existe **GUI** de ventas más cómoda: `.\tools\license\keygen_gui.bat`
 > (pegar HWID + 7/15/30 días + "Generar" + copiar al portapapeles o guardar `.lic`).

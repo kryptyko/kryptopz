@@ -7,35 +7,20 @@
 #include <iterator>
 #include "utils.hpp"
 #include "xorstr.hpp"
+#include "license_dialog.hpp"
 #include "../Client/src/sdk/license/hwid.hpp"
 #include "../Client/src/sdk/license/license.hpp"
 
 #define INJECTOR_VERSION_MAJOR 1
-#define INJECTOR_VERSION_MINOR 0
+#define INJECTOR_VERSION_MINOR 1
 #define INJECTOR_VERSION_PATCH 0
-#define INJECTOR_VERSION_STRING "1.0.0"
+#define INJECTOR_VERSION_STRING "1.1.0"
 
 namespace {
 
     bool IsLicenseValid() {
         KryptopzLicense::LicenseResult r = KryptopzLicense::Validate();
         return r.status == KryptopzLicense::LicenseStatus::VALID;
-    }
-
-    std::string ReadFileContent(const std::string& path) {
-        std::ifstream f(path);
-        if (!f.is_open())
-            return "";
-        std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        return content;
-    }
-
-    std::string TrimQuotes(const std::string& s) {
-        size_t b = s.find_first_not_of(" \t\r\n\"");
-        if (b == std::string::npos)
-            return "";
-        size_t e = s.find_last_not_of(" \t\r\n\"");
-        return s.substr(b, e - b + 1);
     }
 
     std::wstring ToWide(const std::string& s) {
@@ -47,52 +32,11 @@ namespace {
         return w;
     }
 
-    // Busca license.lic en ubicaciones comunes: APPDATA\Kryptopz, carpeta del
-    // Injector, Downloads y Escritorio. Si encuentra una valida la instala.
-    bool AutoScanLicense() {
-        std::vector<std::string> candidates;
-
-        char buf[MAX_PATH] = {0};
-        if (GetEnvironmentVariableA("APPDATA", buf, MAX_PATH) != 0)
-            candidates.push_back(std::string(buf) + "\\Kryptopz\\license.lic");
-
-        char mod[MAX_PATH] = {0};
-        GetModuleFileNameA(nullptr, mod, MAX_PATH);
-        std::string exeDir(mod);
-        size_t slash = exeDir.find_last_of("\\/");
-        if (slash != std::string::npos)
-            candidates.push_back(exeDir.substr(0, slash + 1) + "license.lic");
-
-        if (GetEnvironmentVariableA("USERPROFILE", buf, MAX_PATH) != 0) {
-            candidates.push_back(std::string(buf) + "\\Downloads\\license.lic");
-            candidates.push_back(std::string(buf) + "\\Desktop\\license.lic");
-        }
-
-        for (const auto& c : candidates) {
-            std::string content = ReadFileContent(c);
-            if (content.empty())
-                continue;
-            KryptopzLicense::LicenseResult r = KryptopzLicense::WriteLicenseFile(content);
-            if (r.status == KryptopzLicense::LicenseStatus::VALID)
-                return true;
-        }
-        return false;
-    }
-
-    bool ActivateFromClipboard() {
-        std::string clip = KryptopzLicense::GetClipboardText();
-        if (clip.empty())
-            return false;
-        KryptopzLicense::LicenseResult r = KryptopzLicense::WriteLicenseFile(clip);
-        return r.status == KryptopzLicense::LicenseStatus::VALID;
-    }
-
-    bool ActivateFromPath(const std::string& path) {
-        std::string content = ReadFileContent(path);
-        if (content.empty())
-            return false;
-        KryptopzLicense::LicenseResult r = KryptopzLicense::WriteLicenseFile(content);
-        return r.status == KryptopzLicense::LicenseStatus::VALID;
+    // Solo usamos el portapapeles como preseed si tiene aspecto de licencia
+    // (primera linea "KRY1|..."); si es otra cosa (p.ej. el HWID que se acaba
+    // de auto-copiar) devolvemos vacio.
+    bool LooksLikeLicense(const std::string& s) {
+        return s.rfind("KRY1|", 0) == 0;
     }
 
 } // namespace
@@ -138,63 +82,30 @@ int main(int argc, char* argv[]) {
     if (hwidCopied) {
         std::wcout << L"[+] HWID copiado al portapapeles. Pega con Ctrl+V en Discord. / HWID copied. Paste with Ctrl+V in Discord.\n";
     } else {
-        std::wcout << L"[-] No se pudo copiar el HWID automaticamente. Usa la opcion [1] del menu de activacion. / Could not auto-copy. Use option [1] in the activation menu.\n";
+        std::wcout << L"[-] No se pudo copiar el HWID automaticamente. Copialo manualmente en la ventana de activacion. / Could not auto-copy HWID. Copy it manually in the activation window.\n";
     }
 
-    // Si ya hay una licencia valida instalada, inyectar directo (sin menus).
-    // If a valid license is already installed, inject directly (no menus).
+    // Si ya hay una licencia valida instalada, inyectar directo (sin GUI).
+    // If a valid license is already installed, inject directly (no GUI).
     if (!IsLicenseValid()) {
         std::wcout << L"===============================================\n";
         std::wcout << L"[Kryptopz] No hay licencia valida instalada. / No valid license installed.\n";
         std::wcout << L"[Kryptopz] HWID: " << ToWide(hwid) << L"\n";
 
-        bool activated = false;
-        while (!activated) {
-            std::wcout << L"\n--- Menu de activacion / Activation menu ---\n";
-            std::wcout << L"[1] Copiar HWID al portapapeles / Copy HWID to clipboard\n";
-            std::wcout << L"[2] Pegar licencia desde el portapapeles / Paste license from clipboard\n";
-            std::wcout << L"[3] Cargar archivo license.lic (arrastra el archivo, escribe la ruta, o Enter para buscar) / Load license.lic (drag the file, type the path, or Enter to search)\n";
-            std::wcout << L"[4] Salir / Exit\n";
-            std::wcout << L"Seleccion / Select: ";
+        // Preseed del campo de pegado con el portapapeles (si ya trae una
+        // licencia copiada, el comprador solo pulsa "Activar"). Se ignora si el
+        // portapapeles contiene otra cosa (p.ej. el HWID auto-copiado).
+        // Pre-fill the paste box with the clipboard (if it already holds a license).
+        const std::string clip = KryptopzLicense::GetClipboardText();
+        const std::string preseed = LooksLikeLicense(clip) ? clip : "";
 
-            std::string choice;
-            if (!std::getline(std::cin, choice))
-                return 0;
-
-            if (choice == "1") {
-                if (KryptopzLicense::CopyToClipboard(hwid))
-                    std::wcout << L"[+] HWID copiado al portapapeles. Envialo con Ctrl+V. / HWID copied. Send with Ctrl+V.\n";
-                else
-                    std::wcout << L"[-] No se pudo copiar el HWID (portapapeles ocupado). Intenta de nuevo. / Could not copy HWID (clipboard busy). Try again.\n";
-            } else if (choice == "2") {
-                if (ActivateFromClipboard()) {
-                    std::wcout << L"[+] Licencia instalada y valida. / License installed and valid.\n";
-                    activated = true;
-                } else {
-                    std::wcout << L"[-] El portapapeles no contiene una licencia valida para esta maquina. / Clipboard does not contain a valid license for this machine.\n";
-                }
-            } else if (choice == "3") {
-                std::wcout << L"[3] Ruta del archivo (Enter para buscar automaticamente) / File path (Enter to auto-search): ";
-                std::string input;
-                if (!std::getline(std::cin, input))
-                    return 0;
-                input = TrimQuotes(input);
-                bool ok = false;
-                if (input.empty())
-                    ok = AutoScanLicense();
-                else
-                    ok = ActivateFromPath(input);
-                if (ok) {
-                    std::wcout << L"[+] Licencia instalada y valida. / License installed and valid.\n";
-                    activated = true;
-                } else {
-                    std::wcout << L"[-] No se pudo instalar la licencia desde esa ubicacion. / Could not install license from that location.\n";
-                }
-            } else if (choice == "4") {
-                return 0;
-            } else {
-                std::wcout << L"[-] Opcion invalida. / Invalid option.\n";
-            }
+        // Dialogo Win32 de activacion: ver HWID, copiarlo, pegar el codigo o
+        // arrastrar/cargar el archivo. Si el usuario cancela, el Injector sale.
+        // Win32 activation dialog: view HWID, copy it, paste the code or
+        // drag/load the file. If the user cancels, the Injector exits.
+        if (!LicenseDialog::ShowActivationDialog(hwid, preseed)) {
+            std::wcout << L"[-] Activacion cancelada. / Activation cancelled.\n";
+            return 0;
         }
     }
     // ==========================================================

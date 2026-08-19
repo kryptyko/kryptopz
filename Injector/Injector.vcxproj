@@ -159,6 +159,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="lazy_importer.hpp" />
+    <ClInclude Include="license_dialog.hpp" />
     <ClInclude Include="utils.hpp" />
     <ClInclude Include="xorstr.hpp" />
     <ClInclude Include="..\Client\src\sdk\license\hwid.hpp" />
