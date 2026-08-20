@@ -22,3 +22,5 @@ setup-portable.ps1
 # Licencias (clave privada secreta del vendedor + archivos .lic generados)
 keys/
 *.lic
+# Config local del provider opencode (OmniRoute) - no se versiona
+opencode.json
